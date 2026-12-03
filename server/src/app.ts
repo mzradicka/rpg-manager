@@ -19,6 +19,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { loadConfig, type ServerConfig } from './config.js';
 import { initSchema } from './db/schema.js';
 import { openDatabase, type Database } from './db/sqlite.js';
+import { aiRoutes } from './routes/ai.js';
 import { assetRoutes } from './routes/assets.js';
 import { authRoutes } from './routes/auth.js';
 import { campaignRoutes } from './routes/campaigns.js';
@@ -34,6 +35,11 @@ export interface BuildAppOptions extends Partial<ServerConfig> {
    * never closes it on shutdown.
    */
   db?: Database;
+  /**
+   * Upstream HTTP client used by the BYOK AI routes. Defaults to the global
+   * `fetch`; integration tests stub the provider through this hook.
+   */
+  aiFetch?: typeof fetch;
 }
 
 export interface BuiltApp {
@@ -94,6 +100,7 @@ export async function buildApp(
 
   await app.register(exportImportRoutes, { db, config });
   await app.register(sceneRoutes, { db, config, hub });
+  await app.register(aiRoutes, { db, config, fetchFn: options.aiFetch });
 
   /* -- Static SPA + fallback (spec Section 7.7) --------------------------- */
 

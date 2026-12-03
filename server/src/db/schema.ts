@@ -1,5 +1,5 @@
 /**
- * SQLite DDL (spec Section 3): 11 tables + 9 indexes, created idempotently so
+ * SQLite DDL (spec Section 3): 12 tables + 9 indexes, created idempotently so
  * booting against an existing `${DATA_DIR}/rpg-manager.db` is a no-op.
  */
 
@@ -204,6 +204,17 @@ CREATE TABLE IF NOT EXISTS visibility_rules (
   can_view INTEGER NOT NULL DEFAULT 1,
   can_edit INTEGER NOT NULL DEFAULT 0,
   UNIQUE(target_type, target_id, user_id)
+);
+`,
+  `
+CREATE TABLE IF NOT EXISTS ai_configs (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  provider_name TEXT NOT NULL DEFAULT 'OpenAI',
+  base_url TEXT NOT NULL DEFAULT 'https://api.openai.com/v1',
+  api_key TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT 'gpt-4o-mini',
+  system_prompt TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
 );
 `,
 ];

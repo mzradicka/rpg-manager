@@ -184,10 +184,11 @@ async function createCampaign(
 }
 
 describe('server core: schema & config', () => {
-  it('creates all 11 tables and 9 indexes', async () => {
+  it('creates all 12 tables and 9 indexes', async () => {
     const harness = await createHarness();
     try {
       const expected = [
+        'ai_configs',
         'assets',
         'campaign_members',
         'campaigns',

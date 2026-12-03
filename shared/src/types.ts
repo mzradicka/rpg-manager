@@ -515,3 +515,71 @@ export interface CampaignExportBundle {
   pins: MapPinDTO[];
   assets: ExportAssetDTO[];
 }
+
+/* --------------------------------------------------------------------------
+ * AI Assistant (BYOK)
+ * ------------------------------------------------------------------------ */
+
+/** Saved provider configuration. The raw key never leaves the server. */
+export interface AiConfigDTO {
+  /** `baseUrl` + `model` present and a key stored (or a local base URL). */
+  configured: boolean;
+  providerName: string;
+  baseUrl: string;
+  model: string;
+  /** `''`, `'****'`, or `${prefix}...${last4}` — never the raw key. */
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+  systemPrompt: string;
+  updatedAt: string | null;
+}
+
+export interface UpdateAiConfigInput {
+  providerName?: string;
+  baseUrl: string;
+  model: string;
+  /** Omit or blank to keep saved key; pass `"clear"` or `clearApiKey: true` to clear. */
+  apiKey?: string;
+  clearApiKey?: boolean;
+  systemPrompt?: string;
+}
+
+/** Ad-hoc probe payload; every field overrides the saved config. */
+export interface AiTestRequest {
+  providerName?: string;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+}
+
+export interface AiTestResult {
+  ok: boolean;
+  /** Model ids when the provider answered `GET /models`. */
+  models?: string[];
+  /** Sanitized upstream error — never contains the API key. */
+  error?: string;
+}
+
+export interface AiChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiChatRequest {
+  /** 1-40 entries; `'system'` roles are rejected server-side. */
+  messages: AiChatMessage[];
+  /** Default `true`; `false` sends only the conversation, no campaign state. */
+  includeCampaignContext?: boolean;
+}
+
+export interface AiChatUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+}
+
+export interface AiChatResponse {
+  reply: string;
+  model?: string;
+  usage?: AiChatUsage;
+}
