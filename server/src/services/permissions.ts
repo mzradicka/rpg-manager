@@ -392,27 +392,16 @@ export function loadCampaignVisibilityMap(
     const userId = optionalText(row, 'user_id');
     if (!userId) continue;
     const key = visibilityKey(targetType as VisibilityTargetType, targetId);
+    const rule: VisibilityRuleDTO = {
+      userId,
+      canView: sqlToBool(row.can_view),
+      canEdit: sqlToBool(row.can_edit),
+    };
     const bucket = map.get(key);
     if (bucket) {
-      bucket.set(userId, {
-        userId,
-        canView: sqlToBool(row.can_view),
-        canEdit: sqlToBool(row.can_edit),
-      });
+      bucket.set(userId, rule);
     } else {
-      map.set(
-        key,
-        new Map([
-          [
-            userId,
-            {
-              userId,
-              canView: sqlToBool(row.can_view),
-              canEdit: sqlToBool(row.can_edit),
-            },
-          ],
-        ]),
-      );
+      map.set(key, new Map([[userId, rule]]));
     }
   }
   return map;

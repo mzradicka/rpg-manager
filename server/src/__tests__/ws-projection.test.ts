@@ -1194,4 +1194,201 @@ describe('task 5: server projection + real-time ws hub', () => {
       await teardown(world);
     }
   });
+
+  it('re-projects fog ops, filters turn tracker updates and clears the live scene on delete', async () => {
+    const world = await createWorld();
+    const sockets: TestClient[] = [];
+    try {
+      const { gm, player, display } = await connectTrio(world);
+      sockets.push(gm, player, display);
+
+      // A visible token on the live scene (inside the reveal circle).
+      const token = await createToken(world, {
+        name: 'Revealed Scout',
+        x: 200,
+        y: 200,
+        visibilityMode: 'all_players',
+        visibleOnDisplay: true,
+      });
+      const isSceneFrame = (m: ServerWsMessage) =>
+        m.type === 'scene:updated' &&
+        (m as SceneUpdatedMessage).scene?.id === world.activeSceneId;
+      await nextMessage(player, isSceneFrame, 'player token create frame');
+      await nextMessage(display, isSceneFrame, 'display token create frame');
+      await nextMessage(gm, isSceneFrame, 'gm token create frame');
+      drain(player);
+      drain(display);
+      drain(gm);
+
+      // GM covers the whole map in fog again: the token must vanish from
+      // the player/display projections while the GM keeps seeing it.
+      sendTo(gm, {
+        type: 'fog:op',
+        sceneId: world.activeSceneId,
+        operation: {
+          id: 'op-blanket',
+          mode: 'hide',
+          shape: 'rect',
+          x: 0,
+          y: 0,
+          width: 1920,
+          height: 1080,
+        },
+      });
+      const playerFogged = sceneUpdateOf(
+        await nextMessage(
+          player,
+          (m) => m.type === 'scene:updated' && sceneTokensOf(m).length === 0,
+          'player fog:op frame',
+        ),
+      );
+      expect(playerFogged.scene?.tokens).toEqual([]);
+      const displayFogged = sceneUpdateOf(
+        await nextMessage(
+          display,
+          (m) => m.type === 'scene:updated' && sceneTokensOf(m).length === 0,
+          'display fog:op frame',
+        ),
+      );
+      expect(displayFogged.scene?.tokens).toEqual([]);
+      const gmFogged = sceneUpdateOf(
+        await nextMessage(gm, isSceneFrame, 'gm fog:op frame'),
+      );
+      expect(ids(gmFogged.scene?.tokens)).toEqual([token.id]);
+      drain(player);
+      drain(display);
+      drain(gm);
+
+      // Turn tracker updates are filtered per viewer on the way out.
+      sendTo(gm, {
+        type: 'turn_tracker:update',
+        tracker: {
+          round: 3,
+          visibleToPlayers: false,
+          visibleOnDisplay: false,
+          entries: [
+            {
+              id: 'turn-new',
+              label: 'Fresh Combatant',
+              initiative: 12,
+              entityId: null,
+              tokenId: null,
+              visibleToPlayers: true,
+              active: true,
+            },
+          ],
+        },
+      });
+      const playerTracker = (
+        await nextMessage(
+          player,
+          (m) => m.type === 'turn_tracker:updated',
+          'player turn_tracker:updated',
+        )
+      ) as Extract<ServerWsMessage, { type: 'turn_tracker:updated' }>;
+      expect(playerTracker.tracker.entries).toEqual([]);
+      const displayTracker = (
+        await nextMessage(
+          display,
+          (m) => m.type === 'turn_tracker:updated',
+          'display turn_tracker:updated',
+        )
+      ) as Extract<ServerWsMessage, { type: 'turn_tracker:updated' }>;
+      expect(displayTracker.tracker.entries).toEqual([]);
+      const gmTracker = (
+        await nextMessage(
+          gm,
+          (m) => m.type === 'turn_tracker:updated',
+          'gm turn_tracker:updated',
+        )
+      ) as Extract<ServerWsMessage, { type: 'turn_tracker:updated' }>;
+      expect(gmTracker.tracker.round).toBe(3);
+      expect(gmTracker.tracker.entries.map((entry) => entry.id)).toEqual([
+        'turn-new',
+      ]);
+      drain(player);
+      drain(display);
+      drain(gm);
+
+      // Deleting the live scene clears `active_scene_id` and resyncs every
+      // client with a fresh snapshot.
+      const deleted = await api(
+        world,
+        'DELETE',
+        `/api/campaigns/${world.campaignId}/scenes/${world.activeSceneId}`,
+        { token: world.gmToken },
+      );
+      expect(deleted.statusCode).toBe(200);
+      expect((deleted.json() as { ok: boolean }).ok).toBe(true);
+
+      const playerAfterDelete = snapshotOf(
+        await nextMessage(
+          player,
+          (m) =>
+            m.type === 'state:snapshot' &&
+            (m as SnapshotMessage).state.campaign.activeSceneId === null,
+          'player snapshot after delete',
+        ),
+      );
+      expect(playerAfterDelete.activeSceneId).toBeNull();
+      expect(playerAfterDelete.activeScene).toBeNull();
+      expect(playerAfterDelete.scenes).toEqual([]);
+
+      const displayAfterDelete = snapshotOf(
+        await nextMessage(
+          display,
+          (m) =>
+            m.type === 'state:snapshot' &&
+            (m as SnapshotMessage).state.campaign.activeSceneId === null,
+          'display snapshot after delete',
+        ),
+      );
+      expect(displayAfterDelete.activeSceneId).toBeNull();
+      expect(displayAfterDelete.scenes).toEqual([]);
+
+      const gmAfterDelete = snapshotOf(
+        await nextMessage(
+          gm,
+          (m) =>
+            m.type === 'state:snapshot' &&
+            (m as SnapshotMessage).state.campaign.activeSceneId === null,
+          'gm snapshot after delete',
+        ),
+      );
+      expect(gmAfterDelete.activeSceneId).toBeNull();
+      expect(gmAfterDelete.activeScene).toBeNull();
+      expect(gmAfterDelete.scenes.map((scene) => scene.id)).toEqual([
+        world.hiddenSceneId,
+      ]);
+
+      // Persisted effects: the active pointer is cleared, the row and its
+      // children are gone.
+      const campaignRow = world.db.get(
+        'SELECT active_scene_id FROM campaigns WHERE id = ?',
+        world.campaignId,
+      );
+      expect(campaignRow?.active_scene_id).toBeNull();
+      expect(
+        world.db.get('SELECT id FROM scenes WHERE id = ?', world.activeSceneId),
+      ).toBeUndefined();
+      expect(
+        world.db.count('SELECT id FROM tokens WHERE scene_id = ?', world.activeSceneId),
+      ).toBe(0);
+
+      // Deleting a non-existent scene answers 404 instead.
+      expect(
+        (
+          await api(
+            world,
+            'DELETE',
+            `/api/campaigns/${world.campaignId}/scenes/${world.activeSceneId}`,
+            { token: world.gmToken },
+          )
+        ).statusCode,
+      ).toBe(404);
+    } finally {
+      closeClients(sockets);
+      await teardown(world);
+    }
+  });
 });

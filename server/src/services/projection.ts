@@ -1,47 +1,46 @@
 /**
- * Server-side state projection (spec Section 4, "Server-Side Visibility
- * Projection Rules").
+ * Server-side visibility projection & fog-aware filtering (spec Section 4
+ * "Server-Side Visibility Projection Rules" + Hard Invariant 3).
  *
- * Every byte a Player or Table Display client receives is funnelled through
- * this module: REST handlers and the WebSocket hub serialise only what
- * `projectSceneDetail` / `projectCampaignState` hand back, so hidden scenes
- * (`gm_only`), private `gm_notes`, `invite_code` / `display_token` and
- * tokens / pins parked inside active fog-of-war coordinates are stripped
- * before anything leaves the process.
+ * Every REST response and WebSocket frame a Player or Table Display client
+ * receives flows through here:
  *
- * `visibility_rules` are queried inline on purpose — this module must not
- * depend on a permissions service owned by a parallel task.
+ *  - hidden scenes / entities / tokens / drawings / pins are dropped,
+ *  - `gm_notes`, `invite_code` and `display_token` never leave the process
+ *    for non-GM viewers,
+ *  - tokens and pins inside active fog-of-war coordinates are omitted so a
+ *    fogged position can never be reconstructed from the wire format.
+ *
+ * `visibility_rules` rows are queried directly (one indexed scan per
+ * projection) instead of importing `services/permissions.ts`, which is
+ * written by a parallel task.
  */
 
-import { randomUUID } from 'node:crypto';
-import { canViewerSeeItem, isPointFogged } from '@rpg-manager/shared';
-import type {
-  CampaignMemberDTO,
-  CampaignSettings,
-  CampaignSummaryDTO,
-  DrawingData,
-  DrawingDTO,
-  DrawingKind,
-  EntityCategory,
-  EntityDTO,
-  EntityTemplateDTO,
-  FogOperation,
-  FogState,
-  GridConfig,
-  MapPinDTO,
-  MapType,
-  PinLinkType,
-  ProjectedCampaignState,
-  SceneDetailDTO,
-  SceneSummaryDTO,
-  TemplateSection,
-  TokenDTO,
-  TurnEntry,
-  TurnTrackerState,
-  VisibilityMode,
-  VisibilityTargetType,
+import {
+  canViewerSeeItem,
+  isPointFogged,
+  type CampaignMemberDTO,
+  type CampaignSettings,
+  type CampaignSummaryDTO,
+  type DrawingDTO,
+  type EntityCategory,
+  type EntityDTO,
+  type EntityTemplateDTO,
+  type FogOperation,
+  type FogState,
+  type GridConfig,
+  type MapPinDTO,
+  type MapType,
+  type ProjectedCampaignState,
+  type SceneDetailDTO,
+  type SceneSummaryDTO,
+  type TemplateSection,
+  type TokenDTO,
+  type TurnTrackerState,
+  type VisibilityMode,
+  type VisibilityTargetType,
+  type ViewerContext,
 } from '@rpg-manager/shared';
-import type { ViewerContext } from '@rpg-manager/shared';
 import {
   DEFAULT_CAMPAIGN_SETTINGS,
   DEFAULT_FOG_STATE,
@@ -49,8 +48,7 @@ import {
   DEFAULT_TURN_TRACKER,
 } from '../db/schema.js';
 import {
-  number as sqlNumber,
-  optionalNumber,
+  number as numCol,
   optionalText,
   parseJson,
   sqlToBool,
@@ -60,286 +58,136 @@ import {
 } from '../db/sqlite.js';
 
 /* --------------------------------------------------------------------------
- * Enum guards (schema CHECK columns are trusted, JSON payloads are not)
+ * Enum guards (never trust stored CHECK values)
  * ------------------------------------------------------------------------ */
 
-const VISIBILITY_MODES: ReadonlySet<string> = new Set([
+const VISIBILITY_MODES: readonly VisibilityMode[] = [
   'gm_only',
   'all_players',
   'custom',
-]);
-const MAP_TYPES: ReadonlySet<string> = new Set(['world', 'battle', 'theater']);
-const GRID_TYPES: ReadonlySet<string> = new Set([
-  'none',
-  'square',
-  'hex_pointy',
-  'hex_flat',
-]);
-const ENTITY_CATEGORIES: ReadonlySet<string> = new Set([
+] as const;
+
+const MAP_TYPES: readonly MapType[] = ['world', 'battle', 'theater'] as const;
+
+const ENTITY_CATEGORIES: readonly EntityCategory[] = [
   'character',
   'npc',
   'item',
   'location',
   'faction',
   'custom',
-]);
-const DRAWING_KINDS: ReadonlySet<string> = new Set([
-  'freehand',
-  'rect',
-  'circle',
-  'arrow',
-  'text',
-]);
-const PIN_LINK_TYPES: ReadonlySet<string> = new Set(['none', 'scene', 'entity']);
+] as const;
 
-export function isVisibilityMode(value: unknown): value is VisibilityMode {
-  return typeof value === 'string' && VISIBILITY_MODES.has(value);
-}
-
-export function isMapType(value: unknown): value is MapType {
-  return typeof value === 'string' && MAP_TYPES.has(value);
-}
-
-export function isDrawingKind(value: unknown): value is DrawingKind {
-  return typeof value === 'string' && DRAWING_KINDS.has(value);
-}
-
-export function isPinLinkType(value: unknown): value is PinLinkType {
-  return typeof value === 'string' && PIN_LINK_TYPES.has(value);
-}
-
-export function coerceVisibilityMode(
-  value: string | null | undefined,
+/** Anything odd degrades to `gm_only` (the safest default). */
+export function readVisibilityModeFromRow(
+  row: SqlRow | undefined,
 ): VisibilityMode {
-  return isVisibilityMode(value) ? value : 'gm_only';
+  const raw = optionalText(row, 'visibility_mode');
+  return (VISIBILITY_MODES as readonly string[]).includes(raw ?? '')
+    ? (raw as VisibilityMode)
+    : 'gm_only';
 }
 
-export function coerceMapType(value: string | null | undefined): MapType {
-  return isMapType(value) ? value : 'battle';
+function readMapTypeFromRow(row: SqlRow | undefined): MapType {
+  const raw = optionalText(row, 'map_type');
+  return (MAP_TYPES as readonly string[]).includes(raw ?? '')
+    ? (raw as MapType)
+    : 'battle';
 }
 
-function coerceEntityCategory(
-  value: string | null | undefined,
-): EntityCategory {
-  return typeof value === 'string' && ENTITY_CATEGORIES.has(value)
-    ? (value as EntityCategory)
+function readEntityCategoryFromRow(row: SqlRow | undefined): EntityCategory {
+  const raw = optionalText(row, 'category');
+  return (ENTITY_CATEGORIES as readonly string[]).includes(raw ?? '')
+    ? (raw as EntityCategory)
     : 'custom';
 }
 
 /* --------------------------------------------------------------------------
- * Small value helpers
+ * Granular visibility rules (direct queries, see file header)
  * ------------------------------------------------------------------------ */
 
-function finite(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+export interface ViewerRule {
+  canView: boolean;
+  canEdit: boolean;
 }
 
-function finiteOr(value: unknown, fallback: number): number {
-  return finite(value) ?? fallback;
+/** `${targetType}:${targetId}` -> `userId` -> rule. */
+export type VisibilityRuleIndex = Map<string, Map<string, ViewerRule>>;
+
+export function visibilityKey(
+  targetType: VisibilityTargetType,
+  targetId: string,
+): string {
+  return `${targetType}:${targetId}`;
 }
 
-function isFiniteNumberArray(value: unknown): value is number[] {
-  return (
-    Array.isArray(value) &&
-    value.every((entry) => typeof entry === 'number' && Number.isFinite(entry))
+/** Loads every rule of a campaign in a single indexed scan. */
+export function loadVisibilityRules(
+  db: Database,
+  campaignId: string,
+): VisibilityRuleIndex {
+  const index: VisibilityRuleIndex = new Map();
+  const rows = db.all(
+    `SELECT target_type, target_id, user_id, can_view, can_edit
+       FROM visibility_rules
+      WHERE campaign_id = ?
+      ORDER BY target_id ASC, user_id ASC`,
+    campaignId,
   );
+  for (const row of rows) {
+    const targetType = optionalText(row, 'target_type');
+    const targetId = optionalText(row, 'target_id');
+    const userId = optionalText(row, 'user_id');
+    if (!targetType || !targetId || !userId) continue;
+    const key = visibilityKey(targetType as VisibilityTargetType, targetId);
+    let bucket = index.get(key);
+    if (!bucket) {
+      bucket = new Map();
+      index.set(key, bucket);
+    }
+    bucket.set(userId, {
+      canView: sqlToBool(row.can_view),
+      canEdit: sqlToBool(row.can_edit),
+    });
+  }
+  return index;
 }
 
-function asObject(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
+/** The rule a viewer holds for a target, `undefined` when there is none. */
+export function ruleForViewer(
+  index: VisibilityRuleIndex,
+  targetType: VisibilityTargetType,
+  targetId: string,
+  viewer: ViewerContext,
+): ViewerRule | undefined {
+  if (viewer.kind !== 'player') return undefined;
+  return index.get(visibilityKey(targetType, targetId))?.get(viewer.userId);
 }
 
 /* --------------------------------------------------------------------------
- * JSON column normalizers (defensive against corrupt blobs / payloads)
+ * Row -> DTO mappers (single source of truth for the wire format)
  * ------------------------------------------------------------------------ */
 
-export function isValidFogOperation(value: unknown): value is FogOperation {
-  const op = asObject(value);
-  if (op.mode !== 'reveal' && op.mode !== 'hide') return false;
-  switch (op.shape) {
-    case 'rect':
-      return (
-        finite(op.x) !== null &&
-        finite(op.y) !== null &&
-        finite(op.width) !== null &&
-        finite(op.height) !== null
-      );
-    case 'circle':
-      return (
-        finite(op.cx) !== null &&
-        finite(op.cy) !== null &&
-        finite(op.r) !== null
-      );
-    case 'polygon':
-      return isFiniteNumberArray(op.points) && op.points.length >= 6;
-    case 'brush':
-      return (
-        isFiniteNumberArray(op.points) &&
-        finite(op.points[0]) !== null &&
-        finite(op.radius) !== null
-      );
-    default:
-      return false;
-  }
-}
-
-/**
- * Parses a `fog_json` column or client payload. Invalid operations are
- * dropped (never thrown) and missing ids are generated so clients can key
- * undo/redo stacks on them.
- */
-export function normalizeFogState(value: unknown): FogState {
-  const raw = asObject(value);
-  const operations: FogOperation[] = [];
-  if (Array.isArray(raw.operations)) {
-    for (const candidate of raw.operations) {
-      if (!isValidFogOperation(candidate)) continue;
-      const operation = { ...(candidate as FogOperation) };
-      if (typeof operation.id !== 'string' || operation.id === '') {
-        operation.id = randomUUID();
-      }
-      operations.push(operation);
-    }
-  }
-  return {
-    enabled: raw.enabled === true,
-    defaultHidden: raw.defaultHidden === true,
-    operations,
-  };
-}
-
-export function normalizeGridConfig(value: unknown): GridConfig {
-  const raw = asObject(value);
-  const fallback = DEFAULT_GRID_CONFIG;
-  return {
-    type:
-      typeof raw.type === 'string' && GRID_TYPES.has(raw.type)
-        ? (raw.type as GridConfig['type'])
-        : fallback.type,
-    cellSize: finiteOr(raw.cellSize, fallback.cellSize),
-    offsetX: finiteOr(raw.offsetX, fallback.offsetX),
-    offsetY: finiteOr(raw.offsetY, fallback.offsetY),
-    color:
-      typeof raw.color === 'string' && raw.color
-        ? raw.color.slice(0, 32)
-        : fallback.color,
-    opacity: Math.min(1, Math.max(0, finiteOr(raw.opacity, fallback.opacity))),
-    snap: raw.snap === undefined ? fallback.snap : raw.snap === true,
-    showCoordinates:
-      raw.showCoordinates === undefined
-        ? fallback.showCoordinates
-        : raw.showCoordinates === true,
-  };
-}
-
-export function normalizeCampaignSettings(value: unknown): CampaignSettings {
-  const raw = asObject(value);
-  return {
-    allowPlayerMapBrowse: raw.allowPlayerMapBrowse === true,
-    allowPlayerDrawing: raw.allowPlayerDrawing === true,
-  };
-}
-
-function coerceTurnEntry(value: unknown): TurnEntry | null {
-  const raw = asObject(value);
-  if (typeof raw.id !== 'string' || raw.id === '') return null;
-  return {
-    id: raw.id,
-    label: typeof raw.label === 'string' ? raw.label.slice(0, 120) : '',
-    initiative: finiteOr(raw.initiative, 0),
-    entityId: typeof raw.entityId === 'string' && raw.entityId ? raw.entityId : null,
-    tokenId: typeof raw.tokenId === 'string' && raw.tokenId ? raw.tokenId : null,
-    visibleToPlayers: raw.visibleToPlayers === true,
-    active: raw.active === true,
-  };
-}
-
-/** Sanitises a `turn_tracker_json` column or a `turn_tracker:update` payload. */
-export function normalizeTurnTracker(value: unknown): TurnTrackerState {
-  const raw = asObject(value);
-  const round = finite(raw.round);
-  const entries: TurnEntry[] = [];
-  if (Array.isArray(raw.entries)) {
-    for (const candidate of raw.entries) {
-      const entry = coerceTurnEntry(candidate);
-      if (entry) entries.push(entry);
-    }
-  }
-  return {
-    round: round !== null ? Math.max(1, Math.floor(round)) : 1,
-    visibleToPlayers:
-      raw.visibleToPlayers === undefined ? true : raw.visibleToPlayers === true,
-    visibleOnDisplay:
-      raw.visibleOnDisplay === undefined ? true : raw.visibleOnDisplay === true,
-    entries,
-  };
-}
-
-/**
- * Validates/whitelists a `DrawingData` payload. Returns `null` when the
- * mandatory `stroke` is missing — callers translate that into a 4xx/error.
- */
-export function normalizeDrawingData(value: unknown): DrawingData | null {
-  const raw = asObject(value);
-  const stroke = typeof raw.stroke === 'string' ? raw.stroke.slice(0, 32) : '';
-  if (!stroke) return null;
-
-  const data: DrawingData = {
-    stroke,
-    strokeWidth: Math.max(
-      0,
-      typeof raw.strokeWidth === 'number' && Number.isFinite(raw.strokeWidth)
-        ? raw.strokeWidth
-        : 2,
-    ),
-  };
-  if (isFiniteNumberArray(raw.points) && raw.points.length >= 2) {
-    data.points = raw.points;
-  }
-  for (const key of [
-    'x',
-    'y',
-    'width',
-    'height',
-    'radius',
-    'fontSize',
-  ] as const) {
-    const numeric = finite(raw[key]);
-    if (numeric !== null) data[key] = numeric;
-  }
-  if (typeof raw.text === 'string') data.text = raw.text.slice(0, 500);
-  if (typeof raw.fill === 'string') data.fill = raw.fill.slice(0, 32);
-  const opacity = finite(raw.opacity);
-  if (opacity !== null) data.opacity = Math.min(1, Math.max(0, opacity));
-  return data;
-}
-
-/* --------------------------------------------------------------------------
- * Row -> DTO mappers
- * ------------------------------------------------------------------------ */
-
-export function toSceneSummaryDto(row: SqlRow): SceneSummaryDTO {
+export function mapSceneSummaryRow(row: SqlRow): SceneSummaryDTO {
   return {
     id: text(row, 'id'),
     campaignId: text(row, 'campaign_id'),
     parentSceneId: optionalText(row, 'parent_scene_id'),
     name: text(row, 'name'),
-    mapType: coerceMapType(optionalText(row, 'map_type')),
-    width: sqlNumber(row, 'width'),
-    height: sqlNumber(row, 'height'),
-    backgroundColor: text(row, 'background_color'),
+    mapType: readMapTypeFromRow(row),
+    width: numCol(row, 'width'),
+    height: numCol(row, 'height'),
+    backgroundColor: optionalText(row, 'background_color') ?? '#0d1117',
     backgroundAssetId: optionalText(row, 'background_asset_id'),
-    visibilityMode: coerceVisibilityMode(optionalText(row, 'visibility_mode')),
+    visibilityMode: readVisibilityModeFromRow(row),
     visibleOnDisplay: sqlToBool(row.visible_on_display),
-    sortOrder: sqlNumber(row, 'sort_order'),
+    sortOrder: numCol(row, 'sort_order'),
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
   };
 }
 
-export function toTokenDto(row: SqlRow): TokenDTO {
+export function mapTokenRow(row: SqlRow): TokenDTO {
   return {
     id: text(row, 'id'),
     campaignId: text(row, 'campaign_id'),
@@ -348,14 +196,14 @@ export function toTokenDto(row: SqlRow): TokenDTO {
     ownerUserId: optionalText(row, 'owner_user_id'),
     name: text(row, 'name'),
     imageAssetId: optionalText(row, 'image_asset_id'),
-    x: sqlNumber(row, 'x'),
-    y: sqlNumber(row, 'y'),
-    sizeCells: sqlNumber(row, 'size_cells'),
-    rotation: sqlNumber(row, 'rotation'),
-    color: text(row, 'color'),
+    x: numCol(row, 'x'),
+    y: numCol(row, 'y'),
+    sizeCells: numCol(row, 'size_cells'),
+    rotation: numCol(row, 'rotation'),
+    color: optionalText(row, 'color') ?? '#38bdf8',
     showLabel: sqlToBool(row.show_label),
     locked: sqlToBool(row.locked),
-    visibilityMode: coerceVisibilityMode(optionalText(row, 'visibility_mode')),
+    visibilityMode: readVisibilityModeFromRow(row),
     visibleOnDisplay: sqlToBool(row.visible_on_display),
     meta: parseJson<Record<string, unknown>>(row.meta_json, {}),
     createdAt: text(row, 'created_at'),
@@ -363,212 +211,336 @@ export function toTokenDto(row: SqlRow): TokenDTO {
   };
 }
 
-export function toDrawingDto(row: SqlRow): DrawingDTO {
+export function mapDrawingRow(row: SqlRow): DrawingDTO {
   return {
     id: text(row, 'id'),
     campaignId: text(row, 'campaign_id'),
     sceneId: text(row, 'scene_id'),
     createdByUserId: optionalText(row, 'created_by_user_id'),
-    kind: (typeof row.kind === 'string' && DRAWING_KINDS.has(String(row.kind))
-      ? row.kind
-      : 'freehand') as DrawingKind,
-    data: parseJson<DrawingData>(row.data_json, { stroke: '#f59e0b', strokeWidth: 2 }),
-    visibilityMode: coerceVisibilityMode(optionalText(row, 'visibility_mode')),
+    kind: readDrawingKindFromRow(row),
+    data: parseJson<DrawingDTO['data']>(row.data_json, {
+      stroke: '#f59e0b',
+      strokeWidth: 2,
+    }),
+    visibilityMode: readVisibilityModeFromRow(row),
     visibleOnDisplay: sqlToBool(row.visible_on_display),
     createdAt: text(row, 'created_at'),
   };
 }
 
-export function toPinDto(row: SqlRow): MapPinDTO {
+function readDrawingKindFromRow(row: SqlRow | undefined): DrawingDTO['kind'] {
+  const raw = optionalText(row, 'kind');
+  return raw === 'freehand' ||
+    raw === 'rect' ||
+    raw === 'circle' ||
+    raw === 'arrow' ||
+    raw === 'text'
+    ? raw
+    : 'freehand';
+}
+
+export function mapPinRow(row: SqlRow): MapPinDTO {
+  const linkType = optionalText(row, 'link_type');
   return {
     id: text(row, 'id'),
     campaignId: text(row, 'campaign_id'),
     sceneId: text(row, 'scene_id'),
-    x: sqlNumber(row, 'x'),
-    y: sqlNumber(row, 'y'),
+    x: numCol(row, 'x'),
+    y: numCol(row, 'y'),
     label: text(row, 'label'),
     description: optionalText(row, 'description') ?? '',
     icon: optionalText(row, 'icon') ?? 'pin',
     color: optionalText(row, 'color') ?? '#f59e0b',
-    linkType:
-      typeof row.link_type === 'string' && PIN_LINK_TYPES.has(String(row.link_type))
-        ? (row.link_type as PinLinkType)
-        : 'none',
+    linkType: linkType === 'scene' || linkType === 'entity' ? linkType : 'none',
     targetSceneId: optionalText(row, 'target_scene_id'),
     targetEntityId: optionalText(row, 'target_entity_id'),
-    visibilityMode: coerceVisibilityMode(optionalText(row, 'visibility_mode')),
+    visibilityMode: readVisibilityModeFromRow(row),
     visibleOnDisplay: sqlToBool(row.visible_on_display),
     createdAt: text(row, 'created_at'),
   };
 }
 
-export function toEntityDto(
-  row: SqlRow,
-  options: { includeGmNotes: boolean },
-): EntityDTO {
-  const dto: EntityDTO = {
+function mapEntityRow(row: SqlRow): EntityDTO {
+  const tags = parseJson<unknown>(row.tags_json, []);
+  return {
     id: text(row, 'id'),
     campaignId: text(row, 'campaign_id'),
     templateId: optionalText(row, 'template_id'),
     ownerUserId: optionalText(row, 'owner_user_id'),
     name: text(row, 'name'),
-    category: coerceEntityCategory(optionalText(row, 'category')),
+    category: readEntityCategoryFromRow(row),
     portraitAssetId: optionalText(row, 'portrait_asset_id'),
     data: parseJson<Record<string, unknown>>(row.data_json, {}),
-    tags: parseJson<string[]>(row.tags_json, []).filter(
-      (tag) => typeof tag === 'string',
-    ),
-    visibilityMode: coerceVisibilityMode(optionalText(row, 'visibility_mode')),
+    gmNotes: optionalText(row, 'gm_notes') ?? '',
+    tags: Array.isArray(tags)
+      ? tags.filter((tag): tag is string => typeof tag === 'string')
+      : [],
+    visibilityMode: readVisibilityModeFromRow(row),
     visibleOnDisplay: sqlToBool(row.visible_on_display),
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
   };
-  // Hard invariant 3: `gm_notes` never leave the process for non-GM viewers.
-  if (options.includeGmNotes) {
-    dto.gmNotes = optionalText(row, 'gm_notes') ?? '';
-  }
-  return dto;
 }
 
-export function toTemplateDto(row: SqlRow): EntityTemplateDTO {
-  const schema = parseJson<unknown>(row.schema_json, []);
+function mapTemplateRow(row: SqlRow): EntityTemplateDTO {
   return {
     id: text(row, 'id'),
     campaignId: text(row, 'campaign_id'),
     name: text(row, 'name'),
-    category: coerceEntityCategory(optionalText(row, 'category')),
+    category: readEntityCategoryFromRow(row),
     description: optionalText(row, 'description') ?? '',
-    schema: Array.isArray(schema)
-      ? (schema.filter(
-          (section) => section && typeof section === 'object' && !Array.isArray(section),
-        ) as TemplateSection[])
-      : [],
+    schema: parseJson<TemplateSection[]>(row.schema_json, []),
     isPreset: sqlToBool(row.is_preset),
     createdAt: text(row, 'created_at'),
     updatedAt: text(row, 'updated_at'),
   };
 }
 
-export function toCampaignDto(
-  row: SqlRow,
-  options: { includeSecrets: boolean },
-): CampaignSummaryDTO {
-  const dto: CampaignSummaryDTO = {
-    id: text(row, 'id'),
-    name: text(row, 'name'),
-    description: optionalText(row, 'description') ?? '',
-    ownerGmId: text(row, 'owner_gm_id'),
-    activeSceneId: optionalText(row, 'active_scene_id'),
-    settings: normalizeCampaignSettings(
-      parseJson<unknown>(row.settings_json, DEFAULT_CAMPAIGN_SETTINGS),
-    ),
-    turnTracker: normalizeTurnTracker(
-      parseJson<unknown>(row.turn_tracker_json, DEFAULT_TURN_TRACKER),
-    ),
-    createdAt: text(row, 'created_at'),
-    updatedAt: text(row, 'updated_at'),
-  };
-  if (options.includeSecrets) {
-    dto.inviteCode = text(row, 'invite_code');
-    dto.displayToken = text(row, 'display_token');
-  }
-  return dto;
-}
-
 /* --------------------------------------------------------------------------
- * Visibility rules (queried inline — no permissions-service import)
+ * Stored-JSON coercion
  * ------------------------------------------------------------------------ */
 
-export interface PlayerVisibilityRules {
-  canView(targetType: VisibilityTargetType, targetId: string): boolean;
-  canEdit(targetType: VisibilityTargetType, targetId: string): boolean;
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
 }
 
-const NO_RULES: PlayerVisibilityRules = {
-  canView: () => false,
-  canEdit: () => false,
-};
-
-/** Loads every visibility rule a player holds inside one campaign. */
-export function loadPlayerVisibilityRules(
-  db: Database,
-  campaignId: string,
-  userId: string,
-): PlayerVisibilityRules {
-  const rows = db.all(
-    `SELECT target_type, target_id, can_view, can_edit
-       FROM visibility_rules
-      WHERE campaign_id = ? AND user_id = ?`,
-    campaignId,
-    userId,
-  );
-  const canView = new Map<string, boolean>();
-  const canEdit = new Map<string, boolean>();
-  for (const row of rows) {
-    const key = `${text(row, 'target_type')}:${text(row, 'target_id')}`;
-    canView.set(key, sqlToBool(row.can_view));
-    canEdit.set(key, sqlToBool(row.can_edit));
+/** Structural check for one fog operation (used for stored + client JSON). */
+export function isFogOperationLike(value: unknown): value is FogOperation {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
   }
+  const op = value as Record<string, unknown>;
+  if (op.mode !== 'reveal' && op.mode !== 'hide') return false;
+  if (typeof op.id !== 'string' || !op.id) return false;
+  switch (op.shape) {
+    case 'rect':
+      return (
+        isFiniteNumber(op.x) &&
+        isFiniteNumber(op.y) &&
+        isFiniteNumber(op.width) &&
+        isFiniteNumber(op.height)
+      );
+    case 'circle':
+      return (
+        isFiniteNumber(op.cx) &&
+        isFiniteNumber(op.cy) &&
+        isFiniteNumber(op.r) &&
+        op.r >= 0
+      );
+    case 'polygon':
+      return (
+        Array.isArray(op.points) &&
+        op.points.every(isFiniteNumber) &&
+        op.points.length >= 6
+      );
+    case 'brush':
+      return (
+        Array.isArray(op.points) &&
+        op.points.every(isFiniteNumber) &&
+        op.points.length >= 2 &&
+        isFiniteNumber(op.radius) &&
+        op.radius >= 0
+      );
+    default:
+      return false;
+  }
+}
+
+/** Merges a (possibly partial) fog payload over the current state. */
+export function sanitizeFogState(
+  value: unknown,
+  current: FogState,
+): FogState {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ...current };
+  }
+  const input = value as Record<string, unknown>;
+  const enabled =
+    typeof input.enabled === 'boolean' ? input.enabled : current.enabled;
+  const defaultHidden =
+    typeof input.defaultHidden === 'boolean'
+      ? input.defaultHidden
+      : current.defaultHidden;
+  const operations = Array.isArray(input.operations)
+    ? input.operations.filter(isFogOperationLike)
+    : current.operations;
+  return { enabled, defaultHidden, operations };
+}
+
+/** Merges a (possibly partial) grid payload over the current config. */
+export function sanitizeGridConfig(
+  value: unknown,
+  current: GridConfig,
+): GridConfig {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ...current };
+  }
+  const input = value as Record<string, unknown>;
+  const type =
+    input.type === 'none' ||
+    input.type === 'square' ||
+    input.type === 'hex_pointy' ||
+    input.type === 'hex_flat'
+      ? input.type
+      : current.type;
+  const cellSize =
+    isFiniteNumber(input.cellSize) && input.cellSize > 0
+      ? input.cellSize
+      : current.cellSize;
+  const opacity = isFiniteNumber(input.opacity)
+    ? Math.min(1, Math.max(0, input.opacity))
+    : current.opacity;
   return {
-    canView: (targetType, targetId) =>
-      canView.get(`${targetType}:${targetId}`) === true,
-    canEdit: (targetType, targetId) =>
-      canEdit.get(`${targetType}:${targetId}`) === true,
+    type,
+    cellSize,
+    offsetX: isFiniteNumber(input.offsetX) ? input.offsetX : current.offsetX,
+    offsetY: isFiniteNumber(input.offsetY) ? input.offsetY : current.offsetY,
+    color: typeof input.color === 'string' ? input.color : current.color,
+    opacity,
+    snap: typeof input.snap === 'boolean' ? input.snap : current.snap,
+    showCoordinates:
+      typeof input.showCoordinates === 'boolean'
+        ? input.showCoordinates
+        : current.showCoordinates,
   };
 }
 
-function rulesForViewer(
-  db: Database,
-  campaignId: string,
-  viewer: ViewerContext,
-): PlayerVisibilityRules {
-  // GM and display viewers ignore custom rules entirely.
-  if (viewer.kind !== 'player') return NO_RULES;
-  return loadPlayerVisibilityRules(db, campaignId, viewer.userId);
+function storedGridOf(row: SqlRow): GridConfig {
+  return sanitizeGridConfig(
+    parseJson<unknown>(row.grid_json, DEFAULT_GRID_CONFIG),
+    DEFAULT_GRID_CONFIG,
+  );
+}
+
+export function storedFogOf(row: SqlRow): FogState {
+  return sanitizeFogState(
+    parseJson<unknown>(row.fog_json, DEFAULT_FOG_STATE),
+    DEFAULT_FOG_STATE,
+  );
 }
 
 /* --------------------------------------------------------------------------
- * Turn tracker projection
+ * Turn tracker
  * ------------------------------------------------------------------------ */
 
 /**
- * Non-GM viewers only see the tracker when its visibility flag allows it,
- * and only entries marked `visibleToPlayers`.
+ * Non-GM viewers never see entries the GM marked private: a hidden tracker
+ * collapses to `entries: []`, an open one drops `visibleToPlayers: false`
+ * rows. GM viewers get the raw state.
  */
-export function projectTurnTrackerForViewer(
+export function filterTurnTrackerFor(
   tracker: TurnTrackerState,
   viewer: ViewerContext,
 ): TurnTrackerState {
   if (viewer.kind === 'gm') return tracker;
-  const allowed =
-    viewer.kind === 'player'
-      ? tracker.visibleToPlayers === true
-      : tracker.visibleOnDisplay === true;
-  if (!allowed) return { ...tracker, entries: [] };
+  const hidden =
+    viewer.kind === 'display' ? !tracker.visibleOnDisplay : !tracker.visibleToPlayers;
+  if (hidden) return { ...tracker, entries: [] };
   return {
     ...tracker,
-    entries: tracker.entries.filter(
-      (entry) => entry.visibleToPlayers === true,
-    ),
+    entries: tracker.entries.filter((entry) => entry.visibleToPlayers),
   };
 }
 
 /* --------------------------------------------------------------------------
- * Scene projection
+ * Scene lists
  * ------------------------------------------------------------------------ */
 
 /**
- * Projects one scene for a viewer, or `null` when the scene does not exist
- * or is hidden from them:
- *
- * - GM: sees everything.
- * - Player: `canViewerSeeItem` over the scene row (`all_players`, `custom`
- *   with a `canView` rule).
- * - Display: ONLY the campaign's active scene, and only when
- *   `visible_on_display === 1` OR `visibility_mode === 'all_players'`.
- *
- * For player/display viewers with fog enabled, tokens and pins whose
- * coordinates satisfy `isPointFogged` are omitted entirely.
+ * Scene summaries the viewer may browse: GM sees all, players see scenes
+ * shared with them (`canViewerSeeItem`), the display sees only the live
+ * scene when it is published to the table.
+ */
+export function listSceneSummariesForViewer(
+  db: Database,
+  campaignId: string,
+  viewer: ViewerContext,
+): SceneSummaryDTO[] {
+  const rows = db.all(
+    `SELECT * FROM scenes WHERE campaign_id = ?
+      ORDER BY sort_order ASC, created_at ASC, id ASC`,
+    campaignId,
+  );
+
+  if (viewer.kind === 'gm') return rows.map(mapSceneSummaryRow);
+
+  if (viewer.kind === 'display') {
+    const active = activeSceneIdOf(db, campaignId);
+    if (!active) return [];
+    const row = rows.find((candidate) => text(candidate, 'id') === active);
+    if (!row) return [];
+    const summary = mapSceneSummaryRow(row);
+    return summary.visibleOnDisplay || summary.visibilityMode === 'all_players'
+      ? [summary]
+      : [];
+  }
+
+  const rules = loadVisibilityRules(db, campaignId);
+  return rows
+    .map(mapSceneSummaryRow)
+    .filter((scene) =>
+      canViewerSeeItem(
+        viewer,
+        scene,
+        ruleForViewer(rules, 'scene', scene.id, viewer),
+      ),
+    );
+}
+
+function activeSceneIdOf(db: Database, campaignId: string): string | null {
+  const row = db.get(
+    'SELECT active_scene_id FROM campaigns WHERE id = ?',
+    campaignId,
+  );
+  return optionalText(row, 'active_scene_id');
+}
+
+/**
+ * The live scene id the viewer is allowed to know about: the raw
+ * `active_scene_id` for GMs, hidden for players / displays that cannot see
+ * the scene.
+ */
+export function visibleActiveSceneId(
+  db: Database,
+  campaignId: string,
+  viewer: ViewerContext,
+): string | null {
+  const active = activeSceneIdOf(db, campaignId);
+  if (!active) return null;
+  if (viewer.kind === 'gm') return active;
+
+  const row = db.get(
+    'SELECT * FROM scenes WHERE id = ? AND campaign_id = ?',
+    active,
+    campaignId,
+  );
+  if (!row) return null;
+  const summary = mapSceneSummaryRow(row);
+
+  if (viewer.kind === 'display') {
+    return summary.visibleOnDisplay || summary.visibilityMode === 'all_players'
+      ? active
+      : null;
+  }
+
+  const rules = loadVisibilityRules(db, campaignId);
+  return canViewerSeeItem(
+    viewer,
+    summary,
+    ruleForViewer(rules, 'scene', active, viewer),
+  )
+    ? active
+    : null;
+}
+
+/* --------------------------------------------------------------------------
+ * Scene detail projection
+ * ------------------------------------------------------------------------ */
+
+/**
+ * Projects one scene for a viewer, or `null` when the scene is missing or
+ * hidden from them. Non-GM viewers get tokens / pins dropped when they sit
+ * inside active fog-of-war so fogged coordinates never leave the server.
  */
 export function projectSceneDetail(
   db: Database,
@@ -576,99 +548,168 @@ export function projectSceneDetail(
   sceneId: string,
   viewer: ViewerContext,
 ): SceneDetailDTO | null {
-  const sceneRow = db.get(
+  const scene = db.get(
     'SELECT * FROM scenes WHERE id = ? AND campaign_id = ?',
     sceneId,
     campaignId,
   );
-  if (!sceneRow) return null;
+  if (!scene) return null;
 
-  const scene = toSceneSummaryDto(sceneRow);
-  const rules = rulesForViewer(db, campaignId, viewer);
+  const summary = mapSceneSummaryRow(scene);
+  const grid = storedGridOf(scene);
+  const fog = storedFogOf(scene);
+
+  if (viewer.kind === 'gm') {
+    return {
+      ...summary,
+      grid,
+      fog,
+      tokens: db
+        .all(
+          'SELECT * FROM tokens WHERE scene_id = ? ORDER BY created_at ASC, id ASC',
+          sceneId,
+        )
+        .map(mapTokenRow),
+      drawings: db
+        .all(
+          'SELECT * FROM drawings WHERE scene_id = ? ORDER BY created_at ASC, id ASC',
+          sceneId,
+        )
+        .map(mapDrawingRow),
+      pins: db
+        .all(
+          'SELECT * FROM map_pins WHERE scene_id = ? ORDER BY created_at ASC, id ASC',
+          sceneId,
+        )
+        .map(mapPinRow),
+    };
+  }
+
+  const rules =
+    viewer.kind === 'player' ? loadVisibilityRules(db, campaignId) : new Map();
 
   if (viewer.kind === 'player') {
-    const visible = canViewerSeeItem(viewer, scene, {
-      canView: rules.canView('scene', scene.id),
-    });
-    if (!visible) return null;
-  } else if (viewer.kind === 'display') {
-    const campaignRow = db.get(
-      'SELECT active_scene_id FROM campaigns WHERE id = ?',
-      campaignId,
-    );
-    const activeSceneId = campaignRow
-      ? optionalText(campaignRow, 'active_scene_id')
-      : null;
-    if (activeSceneId !== scene.id) return null;
-    if (!scene.visibleOnDisplay && scene.visibilityMode !== 'all_players') {
+    if (
+      !canViewerSeeItem(
+        viewer,
+        summary,
+        ruleForViewer(rules, 'scene', sceneId, viewer),
+      )
+    ) {
+      return null;
+    }
+  } else {
+    // Display: only the live scene, and only when it is published to the
+    // table (`visible_on_display === 1` OR shared with all players).
+    if (activeSceneIdOf(db, campaignId) !== sceneId) return null;
+    if (!summary.visibleOnDisplay && summary.visibilityMode !== 'all_players') {
       return null;
     }
   }
 
-  const grid = normalizeGridConfig(
-    parseJson<unknown>(sceneRow.grid_json, DEFAULT_GRID_CONFIG),
-  );
-  const fog = normalizeFogState(
-    parseJson<unknown>(sceneRow.fog_json, DEFAULT_FOG_STATE),
-  );
-  // Hard invariant 3: fog only conceals tokens/pins from non-GM viewers.
-  const applyFog = viewer.kind !== 'gm' && fog.enabled;
-
-  const tokens: TokenDTO[] = db
+  const fogged = fog.enabled;
+  const tokens = db
     .all(
-      'SELECT * FROM tokens WHERE scene_id = ? ORDER BY created_at ASC, rowid ASC',
+      'SELECT * FROM tokens WHERE scene_id = ? ORDER BY created_at ASC, id ASC',
       sceneId,
     )
-    .map(toTokenDto)
-    .filter((token) => {
-      const visible = canViewerSeeItem(viewer, token, {
-        canView: rules.canView('token', token.id),
-      });
-      if (!visible) return false;
-      return !(applyFog && isPointFogged(token.x, token.y, fog));
-    });
-
-  const drawings: DrawingDTO[] = db
-    .all(
-      'SELECT * FROM drawings WHERE scene_id = ? ORDER BY created_at ASC, rowid ASC',
-      sceneId,
-    )
-    .map(toDrawingDto)
-    .filter((drawing) =>
-      canViewerSeeItem(viewer, drawing, {
-        canView: rules.canView('drawing', drawing.id),
-      }),
+    .map(mapTokenRow)
+    .filter(
+      (token) =>
+        canViewerSeeItem(
+          viewer,
+          token,
+          ruleForViewer(rules, 'token', token.id, viewer),
+        ) && !(fogged && isPointFogged(token.x, token.y, fog)),
     );
 
-  const pins: MapPinDTO[] = db
+  const drawings = db
     .all(
-      'SELECT * FROM map_pins WHERE scene_id = ? ORDER BY created_at ASC, rowid ASC',
+      'SELECT * FROM drawings WHERE scene_id = ? ORDER BY created_at ASC, id ASC',
       sceneId,
     )
-    .map(toPinDto)
-    .filter((pin) => {
-      const visible = canViewerSeeItem(viewer, pin, {
-        canView: rules.canView('map_pin', pin.id),
-      });
-      if (!visible) return false;
-      return !(applyFog && isPointFogged(pin.x, pin.y, fog));
-    });
+    .map(mapDrawingRow)
+    .filter((drawing) =>
+      canViewerSeeItem(
+        viewer,
+        drawing,
+        ruleForViewer(rules, 'drawing', drawing.id, viewer),
+      ),
+    );
 
-  return { ...scene, grid, fog, tokens, drawings, pins };
+  const pins = db
+    .all(
+      'SELECT * FROM map_pins WHERE scene_id = ? ORDER BY created_at ASC, id ASC',
+      sceneId,
+    )
+    .map(mapPinRow)
+    .filter(
+      (pin) =>
+        canViewerSeeItem(
+          viewer,
+          pin,
+          ruleForViewer(rules, 'map_pin', pin.id, viewer),
+        ) && !(fogged && isPointFogged(pin.x, pin.y, fog)),
+    );
+
+  return { ...summary, grid, fog, tokens, drawings, pins };
 }
 
 /* --------------------------------------------------------------------------
  * Campaign state projection
  * ------------------------------------------------------------------------ */
 
+function listEntitiesForViewer(
+  db: Database,
+  campaignId: string,
+  viewer: ViewerContext,
+): EntityDTO[] {
+  const rows = db.all(
+    `SELECT * FROM entities WHERE campaign_id = ?
+      ORDER BY name COLLATE NOCASE ASC, created_at ASC`,
+    campaignId,
+  );
+  const rules =
+    viewer.kind === 'player' ? loadVisibilityRules(db, campaignId) : new Map();
+  const out: EntityDTO[] = [];
+  for (const row of rows) {
+    const entity = mapEntityRow(row);
+    if (
+      !canViewerSeeItem(
+        viewer,
+        entity,
+        ruleForViewer(rules, 'entity', entity.id, viewer),
+      )
+    ) {
+      continue;
+    }
+    if (viewer.kind !== 'gm') {
+      // Hard invariant 3: private GM notes stay on the server.
+      delete entity.gmNotes;
+    }
+    out.push(entity);
+  }
+  return out;
+}
+
+function listTemplates(db: Database, campaignId: string): EntityTemplateDTO[] {
+  return db
+    .all(
+      `SELECT * FROM entity_templates WHERE campaign_id = ?
+        ORDER BY created_at ASC, name COLLATE NOCASE ASC`,
+      campaignId,
+    )
+    .map(mapTemplateRow);
+}
+
 function listMembers(db: Database, campaignId: string): CampaignMemberDTO[] {
   return db
     .all(
-      `SELECT cm.user_id, cm.role, cm.joined_at, u.username
+      `SELECT cm.user_id, u.username, cm.role, cm.joined_at
          FROM campaign_members cm
          JOIN users u ON u.id = cm.user_id
         WHERE cm.campaign_id = ?
-        ORDER BY (cm.role = 'gm') DESC, cm.joined_at ASC, u.username ASC`,
+        ORDER BY (cm.role = 'gm') DESC, cm.joined_at ASC`,
       campaignId,
     )
     .map((row) => ({
@@ -680,18 +721,12 @@ function listMembers(db: Database, campaignId: string): CampaignMemberDTO[] {
 }
 
 /**
- * Projects the full campaign state for a viewer:
+ * The full state one client needs to render: campaign summary (GM secrets
+ * and private notes stripped), the scene list, the live scene detail,
+ * entities, templates and — for GMs only — the member roster.
  *
- * - `inviteCode` / `displayToken` are only included for GM viewers.
- * - The scene list: GM sees all; players see scenes passing
- *   `canViewerSeeItem`; displays see only the active scene (when live and
- *   display-visible).
- * - `activeScene`: GM gets their staged `watchedSceneId ?? activeSceneId`;
- *   players/displays always get `campaign.activeSceneId` (never the GM's
- *   staged scene).
- * - Entities are permission-filtered and `gmNotes`-stripped for non-GMs;
- *   turn tracker entries follow `projectTurnTrackerForViewer`.
- * - `members` is only included for GM viewers.
+ * `watchedSceneId` is the GM's staging scene: it only ever influences the
+ * GM's own `activeScene` projection, never a player's or display's.
  */
 export function projectCampaignState(
   db: Database,
@@ -699,148 +734,59 @@ export function projectCampaignState(
   viewer: ViewerContext,
   watchedSceneId?: string | null,
 ): ProjectedCampaignState | null {
-  const campaignRow = db.get('SELECT * FROM campaigns WHERE id = ?', campaignId);
-  if (!campaignRow) return null;
+  const campaign = db.get('SELECT * FROM campaigns WHERE id = ?', campaignId);
+  if (!campaign) return null;
 
-  const rules = rulesForViewer(db, campaignId, viewer);
-  const campaign = toCampaignDto(campaignRow, {
-    includeSecrets: viewer.kind === 'gm',
-  });
-  campaign.turnTracker = projectTurnTrackerForViewer(
-    campaign.turnTracker,
-    viewer,
-  );
+  const isGm = viewer.kind === 'gm';
+  const activeSceneId = visibleActiveSceneId(db, campaignId, viewer);
+  const rawActiveSceneId = optionalText(campaign, 'active_scene_id');
 
-  const activeSceneId = campaign.activeSceneId;
-  const allScenes = db
-    .all(
-      'SELECT * FROM scenes WHERE campaign_id = ? ORDER BY sort_order ASC, created_at ASC, rowid ASC',
-      campaignId,
-    )
-    .map(toSceneSummaryDto);
+  const scenes = listSceneSummariesForViewer(db, campaignId, viewer);
 
-  let scenes: SceneSummaryDTO[];
-  if (viewer.kind === 'gm') {
-    scenes = allScenes;
-  } else if (viewer.kind === 'player') {
-    scenes = allScenes.filter((scene) =>
-      canViewerSeeItem(viewer, scene, {
-        canView: rules.canView('scene', scene.id),
-      }),
-    );
-  } else {
-    const active = allScenes.find((scene) => scene.id === activeSceneId);
-    scenes =
-      active && (active.visibleOnDisplay || active.visibilityMode === 'all_players')
-        ? [active]
-        : [];
-  }
-
-  const resolvedWatchedSceneId =
-    viewer.kind === 'gm' ? (watchedSceneId ?? null) : null;
-  const activeSceneTarget =
-    viewer.kind === 'gm' ? (watchedSceneId ?? activeSceneId) : activeSceneId;
-  const activeScene = activeSceneTarget
-    ? projectSceneDetail(db, campaignId, activeSceneTarget, viewer)
+  // Players and the display always see the live scene; only the GM may
+  // stage a watched scene instead.
+  const detailTarget = isGm
+    ? (watchedSceneId ?? rawActiveSceneId)
+    : rawActiveSceneId;
+  const activeScene = detailTarget
+    ? projectSceneDetail(db, campaignId, detailTarget, viewer)
     : null;
 
-  const entities = db
-    .all(
-      'SELECT * FROM entities WHERE campaign_id = ? ORDER BY created_at ASC, rowid ASC',
-      campaignId,
-    )
-    .map((row) => toEntityDto(row, { includeGmNotes: viewer.kind === 'gm' }))
-    .filter((entity) =>
-      canViewerSeeItem(viewer, entity, {
-        canView: rules.canView('entity', entity.id),
-      }),
-    );
-
-  const templates = db
-    .all(
-      'SELECT * FROM entity_templates WHERE campaign_id = ? ORDER BY created_at ASC, rowid ASC',
-      campaignId,
-    )
-    .map(toTemplateDto);
+  const campaignSummary: CampaignSummaryDTO = {
+    id: text(campaign, 'id'),
+    name: text(campaign, 'name'),
+    description: optionalText(campaign, 'description') ?? '',
+    ownerGmId: text(campaign, 'owner_gm_id'),
+    activeSceneId,
+    settings: parseJson<CampaignSettings>(
+      campaign.settings_json,
+      DEFAULT_CAMPAIGN_SETTINGS,
+    ),
+    turnTracker: filterTurnTrackerFor(
+      parseJson<TurnTrackerState>(
+        campaign.turn_tracker_json,
+        DEFAULT_TURN_TRACKER,
+      ),
+      viewer,
+    ),
+    createdAt: text(campaign, 'created_at'),
+    updatedAt: text(campaign, 'updated_at'),
+  };
+  if (isGm) {
+    campaignSummary.inviteCode = text(campaign, 'invite_code');
+    campaignSummary.displayToken = text(campaign, 'display_token');
+  }
 
   const state: ProjectedCampaignState = {
-    campaign,
+    campaign: campaignSummary,
     activeSceneId,
-    watchedSceneId: resolvedWatchedSceneId,
+    watchedSceneId: isGm ? (watchedSceneId ?? null) : null,
     scenes,
     activeScene,
-    entities,
-    templates,
+    entities: listEntitiesForViewer(db, campaignId, viewer),
+    templates: listTemplates(db, campaignId),
     viewerRole: viewer.kind,
   };
-  if (viewer.kind === 'gm') {
-    state.members = listMembers(db, campaignId);
-  }
+  if (isGm) state.members = listMembers(db, campaignId);
   return state;
-}
-
-/* --------------------------------------------------------------------------
- * Shared mutators used by both the REST routes and the WS hub
- * ------------------------------------------------------------------------ */
-
-/**
- * Activates a scene: sets `campaigns.active_scene_id`, optionally promotes a
- * `'gm_only'` scene to `'all_players'` and/or marks it display-visible.
- * Returns `false` when the scene does not belong to the campaign.
- */
-export function activateScene(
-  db: Database,
-  campaignId: string,
-  sceneId: string,
-  publishToPlayers = true,
-  publishToDisplay = true,
-): boolean {
-  const scene = db.get(
-    'SELECT id, visibility_mode FROM scenes WHERE id = ? AND campaign_id = ?',
-    sceneId,
-    campaignId,
-  );
-  if (!scene) return false;
-
-  const now = new Date().toISOString();
-  db.transaction(() => {
-    db.prepare(
-      'UPDATE campaigns SET active_scene_id = ?, updated_at = ? WHERE id = ?',
-    ).run(sceneId, now, campaignId);
-    if (publishToPlayers && optionalText(scene, 'visibility_mode') === 'gm_only') {
-      db.prepare(
-        "UPDATE scenes SET visibility_mode = 'all_players', updated_at = ? WHERE id = ?",
-      ).run(now, sceneId);
-    }
-    if (publishToDisplay) {
-      db.prepare(
-        'UPDATE scenes SET visible_on_display = 1, updated_at = ? WHERE id = ?',
-      ).run(now, sceneId);
-    }
-  });
-  return true;
-}
-
-/** `true` when the campaign's settings allow players to draw. */
-export function campaignAllowsPlayerDrawing(
-  db: Database,
-  campaignId: string,
-): boolean {
-  const row = db.get(
-    'SELECT settings_json FROM campaigns WHERE id = ?',
-    campaignId,
-  );
-  if (!row) return false;
-  return normalizeCampaignSettings(
-    parseJson<unknown>(row.settings_json, DEFAULT_CAMPAIGN_SETTINGS),
-  ).allowPlayerDrawing;
-}
-
-/** Highest `sort_order` currently used inside a campaign. */
-export function maxSceneSortOrder(db: Database, campaignId: string): number {
-  const row = db.get(
-    'SELECT MAX(sort_order) AS max_sort FROM scenes WHERE campaign_id = ?',
-    campaignId,
-  );
-  return optionalNumber(row, 'max_sort') ?? 0;
 }
