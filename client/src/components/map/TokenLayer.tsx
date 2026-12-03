@@ -5,6 +5,12 @@
  * gridless scenes), render as circular-clipped images or colour + initials,
  * and drag for the GM or owning players. `dragEnd` snaps through
  * `snapToGrid` from `@rpg-manager/shared` before reporting the move.
+ *
+ * Every interactive handler cancels Konva event bubbling so stage-level
+ * handlers never mistake token interactions for background activity, and a
+ * transparent full-disc `<Circle>` keeps the whole token hit-testable even
+ * when the avatar image is clipped or fails to load. `token.rotation` only
+ * applies to the inner avatar group — labels and GM badges stay upright.
  */
 
 import type Konva from 'konva';
@@ -35,6 +41,7 @@ export interface TokenLayerProps {
   displayToken?: string;
   onSelectToken?(token: TokenDTO | null): void;
   onMoveToken?(tokenId: string, x: number, y: number): void;
+  onDoubleClickToken?(token: TokenDTO): void;
 }
 
 /** Pixels per grid cell for token sizing (50px fallback on gridless scenes). */
@@ -92,6 +99,17 @@ interface TokenNodeProps {
   canInteract: boolean;
   onSelectToken?(token: TokenDTO | null): void;
   onMoveToken?(tokenId: string, x: number, y: number): void;
+  onDoubleClickToken?(token: TokenDTO): void;
+}
+
+/**
+ * Stop Konva event bubbling at the token so stage-level handlers never treat
+ * token interactions as background clicks, drags or double clicks.
+ */
+function stopBubble(
+  event: Konva.KonvaEventObject<MouseEvent | TouchEvent | DragEvent>,
+): void {
+  event.cancelBubble = true;
 }
 
 function TokenNode({
@@ -106,6 +124,7 @@ function TokenNode({
   canInteract,
   onSelectToken,
   onMoveToken,
+  onDoubleClickToken,
 }: TokenNodeProps) {
   const size = Math.max(10, token.sizeCells * effectiveCellSize(grid));
   const radius = size / 2;
@@ -123,7 +142,15 @@ function TokenNode({
     onSelectToken?.(token);
   }
 
+  function handleDblClick(
+    event: Konva.KonvaEventObject<MouseEvent | TouchEvent>,
+  ) {
+    event.cancelBubble = true;
+    onDoubleClickToken?.(token);
+  }
+
   function handleDragEnd(event: Konva.KonvaEventObject<DragEvent>) {
+    event.cancelBubble = true;
     const node = event.target;
     const snapped = snapTokenDragEnd(node.x(), node.y(), grid);
     node.position(snapped);
@@ -137,8 +164,14 @@ function TokenNode({
       x={token.x}
       y={token.y}
       draggable={draggable}
+      onMouseDown={stopBubble}
+      onMouseUp={stopBubble}
       onClick={canInteract ? handleClick : undefined}
       onTap={canInteract ? handleClick : undefined}
+      onDblClick={canInteract ? handleDblClick : undefined}
+      onDblTap={canInteract ? handleDblClick : undefined}
+      onDragStart={draggable ? stopBubble : undefined}
+      onDragMove={draggable ? stopBubble : undefined}
       onDragEnd={draggable ? handleDragEnd : undefined}
     >
       {selected ? (
@@ -150,8 +183,10 @@ function TokenNode({
         />
       ) : null}
 
+      {/* Only the avatar disc rotates; labels and badges stay upright. */}
       {image ? (
         <Group
+          rotation={token.rotation}
           clipFunc={(context) => {
             context.beginPath();
             context.arc(0, 0, radius, 0, Math.PI * 2, false);
@@ -168,7 +203,7 @@ function TokenNode({
           />
         </Group>
       ) : (
-        <>
+        <Group rotation={token.rotation}>
           <Circle
             radius={radius}
             fill={token.color}
@@ -189,8 +224,14 @@ function TokenNode({
             fill="#f8fafc"
             listening={false}
           />
-        </>
+        </Group>
       )}
+
+      {/* Transparent full-disc hit target: keeps the whole token clickable
+          even when the avatar image is clipped or fails to load. Rendered
+          above the avatar so it wins Konva hit tests across the disc. */}
+      <Circle radius={radius} fill="transparent" listening={true} />
+
 
       {isGm && token.locked ? (
         <Group x={radius * 0.74} y={-radius * 0.74} listening={false}>
@@ -276,6 +317,7 @@ export function TokenLayer({
   displayToken,
   onSelectToken,
   onMoveToken,
+  onDoubleClickToken,
 }: TokenLayerProps) {
   const canInteract = !readOnly && tool === 'select';
 
@@ -293,9 +335,13 @@ export function TokenLayer({
           selected={selectedTokenId === token.id}
           readOnly={readOnly}
           displayToken={displayToken}
-          canInteract={canInteract && Boolean(onMoveToken || onSelectToken)}
+          canInteract={
+            canInteract &&
+            Boolean(onMoveToken || onSelectToken || onDoubleClickToken)
+          }
           onSelectToken={onSelectToken}
           onMoveToken={onMoveToken}
+          onDoubleClickToken={onDoubleClickToken}
         />
       ))}
     </Layer>
