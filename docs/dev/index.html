@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ArchWiki — rpg-manager — Developer & Architecture Wiki</title>
+<style>
+  :root { color-scheme: dark; --bg: #111317; --panel: #181b21; --border: #2a2f3a; --text: #e2e5eb; --muted: #9aa0ab; --arch: #1793d1; --code-bg: #0c0e12; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; display: flex; min-height: 100vh; }
+  aside { width: 250px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border); padding: 1.5rem 1.1rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .brand { font-weight: 700; color: var(--arch); font-size: 0.95rem; letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 1rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--border); }
+  #toc a { display: block; color: var(--muted); text-decoration: none; font-size: 0.88rem; padding: 0.28rem 0; }
+  #toc a:hover { color: #fff; }
+  #toc a.sub { padding-left: 0.9rem; font-size: 0.83rem; }
+  main { flex: 1; max-width: 880px; padding: 2rem 2.5rem 4rem; }
+  h1 { margin: 0 0 0.4rem; font-size: 1.9rem; border-bottom: 2px solid var(--arch); padding-bottom: 0.4rem; color: #fff; }
+  .meta { color: var(--muted); font-size: 0.85rem; margin-bottom: 1.5rem; display: flex; gap: 1rem; flex-wrap: wrap; }
+  .tag { background: #1e293b; color: #7dd3fc; padding: 0.1rem 0.5rem; border-radius: 4px; font-size: 0.78rem; }
+  h2 { margin-top: 2rem; font-size: 1.3rem; border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; color: #fff; }
+  h3 { margin-top: 1.35rem; font-size: 1.05rem; color: #d1d5db; }
+  p { margin: 0.6rem 0; }
+  ul { padding-left: 1.35rem; margin: 0.5rem 0; }
+  li { margin: 0.25rem 0; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #1e222a; padding: 0.12rem 0.35rem; border-radius: 4px; font-size: 0.88em; color: #93c5fd; }
+  .code-wrap { background: var(--code-bg); border: 1px solid var(--border); border-radius: 6px; margin: 0.85rem 0; overflow: hidden; }
+  .code-head { display: flex; justify-content: space-between; align-items: center; background: #161920; padding: 0.35rem 0.75rem; font-size: 0.78rem; color: var(--muted); border-bottom: 1px solid var(--border); font-family: ui-monospace, monospace; }
+  .copy-btn { background: #262b36; color: #e2e5eb; border: 1px solid #363d4d; border-radius: 4px; padding: 0.15rem 0.55rem; font-size: 0.75rem; cursor: pointer; }
+  .copy-btn:hover { background: var(--arch); color: #fff; border-color: var(--arch); }
+  pre { margin: 0; padding: 0.85rem 1rem; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.88rem; line-height: 1.45; color: #e5e7eb; }
+  .callout { padding: 0.8rem 1rem; border-radius: 6px; margin: 0.9rem 0; border-left: 4px solid var(--arch); background: #141c26; font-size: 0.93rem; }
+  .callout.tip { border-left-color: #22c55e; background: #122119; }
+  .callout.warning { border-left-color: #ef4444; background: #261417; }
+  .callout-title { font-weight: 700; margin-bottom: 0.2rem; text-transform: uppercase; font-size: 0.78rem; letter-spacing: 0.04em; }
+  table { width: 100%; border-collapse: collapse; margin: 0.9rem 0; font-size: 0.9rem; }
+  th, td { border: 1px solid var(--border); padding: 0.5rem 0.75rem; text-align: left; }
+  th { background: var(--panel); color: #fff; }
+  @media (max-width: 780px) { body { flex-direction: column; } aside { width: 100%; height: auto; position: static; } main { padding: 1.25rem; } }
+</style>
+</head>
+<body>
+  <aside>
+    <div class="brand">Personal Wiki</div>
+    <nav id="toc"></nav>
+  </aside>
+  <main>
+    <h1 id="title"></h1>
+    <div class="meta" id="meta"></div>
+    <p id="summary" style="font-size:1.02rem;color:#cbd5e1;"></p>
+    <div id="content"></div>
+  </main>
+<script>
+const DATA = {"slug": "dev", "title": "rpg-manager — Developer & Architecture Wiki", "tags": ["typescript", "react-19", "fastify", "sqlite", "websockets", "konva", "docker"], "summary": "Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.", "sections": [{"heading": "Technical Stack & Monorepo Layout", "blocks": [{"type": "p", "text": "`rpg-manager` is a single-repository npm workspaces monorepo (`type: \"module\"`, Node.js `>=24.0.0`, tested on Node.js `v26.13.1`) split into three packages compiled with TypeScript `^5.8.0`:"}, {"type": "table", "headers": ["Workspace", "Package Name", "Runtime / Libraries", "Responsibility"], "rows": [["`shared/`", "`@rpg-manager/shared`", "Pure TypeScript (`ES2023` / `NodeNext`)", "Canonical DTOs, starter presets, square/hex grid math, fog evaluator, visibility predicate"], ["`server/`", "`@rpg-manager/server`", "Fastify 5, `@fastify/cookie`, `@fastify/multipart`, `@fastify/static`, `ws`, `jszip`, `node:sqlite`", "REST API, WebSocket hub, projection engine, SQLite persistence, asset storage, ZIP export/import, SPA host"], ["`client/`", "`@rpg-manager/client`", "React 19.3, Vite 6, Tailwind CSS v4, Konva 10 + `react-konva`, `lucide-react`", "Tactical dark UI, campaign workspace, entity/template editors, Konva map engine, Table Display SPA"]]}, {"type": "code", "file": "Directory Layout", "code": "rpg-manager/\n├── shared/src/{types,presets,grid,fog,visibility}.ts\n├── server/src/{app,index,config}.ts\n├── server/src/db/{sqlite,schema}.ts\n├── server/src/auth/{crypto,middleware}.ts\n├── server/src/services/{permissions,templates,projection,exportImport}.ts\n├── server/src/routes/{auth,campaigns,assets,templates,entities,scenes,exportImport}.ts\n├── server/src/ws/hub.ts\n├── client/src/{App,main,index.css}\n├── client/src/api/client.ts\n├── client/src/hooks/useCampaignSocket.ts\n├── client/src/pages/{CampaignWorkspace,TableDisplayPage}.tsx\n└── client/src/components/{AuthScreen,CampaignLobby,LayoutShell,VisibilityModal,TurnTrackerPanel,CampaignSettingsModal}.tsx"}]}, {"heading": "Runtime Architecture & Composition Root", "blocks": [{"type": "p", "text": "In production, `server/src/index.ts` boots a single Node.js process via `buildApp()` in `server/src/app.ts` listening on `0.0.0.0:${PORT}` (default `3000`)."}, {"type": "list", "items": ["**Data directory bootstrap**: Ensures `${DATA_DIR}`, `${DATA_DIR}/uploads`, and `${DATA_DIR}/.session-secret` exist before accepting traffic.", "**SQLite & migrations**: Opens `${DATA_DIR}/rpg-manager.db` via `node:sqlite` (`DatabaseSync`) with zero native C++ addons and executes idempotent `CREATE TABLE IF NOT EXISTS` + index DDL via `initSchema(db)`.", "**Fastify plugins & routes**: Registers `@fastify/cookie`, `@fastify/multipart` (bounded by `MAX_UPLOAD_MB`), attaches `attachWebSocketHub(app, db, config)` on `app.server` `upgrade`, and mounts all 7 route plugins under `/api/...`.", "**Static SPA & deep-link fallback**: Serves `client/dist` via `@fastify/static` (`wildcard: false`). Any `GET` request not matching `/api/*`, `/ws`, or a static asset falls back to `client/dist/index.html` so `/display/:campaignId?token=...` and `/campaigns/:id` survive hard browser reloads."]}, {"type": "callout", "kind": "note", "title": "Session Secret Persistence", "text": "If `SESSION_SECRET` is unset, `server/src/config.ts` generates 32 random bytes and persists them to `${DATA_DIR}/.session-secret` (`0600`). Single-command `docker compose up` keeps user cookies valid across container restarts."}]}, {"heading": "Build Process, Typechecking & Testing", "blocks": [{"type": "p", "text": "`@rpg-manager/shared` compiles TypeScript declarations and ESM output into `shared/dist/` (`npm -w shared run build`), which both `server` and `client` consume via workspace symlinks."}, {"type": "code", "file": "Root Build & Verification Commands", "code": "npm install                  # Links shared, server, client workspaces\nnpm run typecheck            # tsc --noEmit across shared, server, client\nnpm run build                # Builds shared/dist, server/dist, client/dist\nnpm test                     # Runs Vitest suites in shared (node), server (node), client (jsdom)\nnpm start                    # Runs node server/dist/index.js"}, {"type": "table", "headers": ["Suite", "Environment", "Coverage Focus"], "rows": [["`shared/src/__tests__/grid-fog.test.ts`", "Node", "Square snap, pointy/flat hex round-trips, `isPointFogged` composite shapes, `canViewerSeeItem`"], ["`server/src/__tests__/auth-campaigns.test.ts`", "Node + Fastify inject", "First-GM bootstrap, `scrypt` login, invite join, role guards, MIME/size asset checks"], ["`server/src/__tests__/entities-export.test.ts`", "Node + Fastify inject", "Template schema validation, `gmNotes` stripping, `visibility_rules`, remapped ZIP round-trip"], ["`server/src/__tests__/ws-projection.test.ts`", "Node + live HTTP/WS", "Simultaneous GM/Player/Display sockets, staging isolation, fog-boundary `token:move`"], ["`server/src/__tests__/integration-e2e.test.ts`", "Node + live HTTP/WS", "End-to-end lifecycle from GM registration through ZIP export/import & SPA fallback"], ["`client/src/__tests__/{auth,entities,map-konva}.test.tsx`", "jsdom + RTL", "Auth/lobby flows, dynamic sheet/template/visibility UI, Konva layer stack & Table Display"]]}]}, {"heading": "SQLite Schema & Persistence Contracts", "blocks": [{"type": "p", "text": "`server/src/db/sqlite.ts` wraps `node:sqlite` (`DatabaseSync`) with `PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, and nested savepoint-capable `db.transaction(fn)`."}, {"type": "table", "headers": ["Table", "Primary Key / FKs", "JSON / Key Columns"], "rows": [["`users`", "`id` (`username` UNIQUE NOCASE)", "`password_hash` (`salt:scrypt`), `role` (`gm`\\|`player`)"], ["`campaigns`", "`id` (`owner_gm_id` -> `users`)", "`invite_code`, `display_token`, `active_scene_id`, `turn_tracker_json`, `settings_json`"], ["`campaign_members`", "`(campaign_id, user_id)`", "`role` (`gm`\\|`player`), `joined_at`"], ["`assets`", "`id` (`campaign_id` -> `campaigns`)", "`mime_type`, `size_bytes`, `storage_rel_path` (`<campaignId>/<assetId>.<ext>`)"], ["`entity_templates`", "`id` (`campaign_id` -> `campaigns`)", "`category`, `schema_json` (`TemplateSection[]`), `is_preset`"], ["`entities`", "`id` (`template_id`, `owner_user_id`, `portrait_asset_id`)", "`data_json`, `gm_notes`, `tags_json`, `visibility_mode`, `visible_on_display`"], ["`scenes`", "`id` (`parent_scene_id` -> `scenes`, `background_asset_id`)", "`map_type`, `width`, `height`, `grid_json`, `fog_json`, `visibility_mode`, `visible_on_display`"], ["`tokens`", "`id` (`scene_id`, `entity_id`, `owner_user_id`, `image_asset_id`)", "`x`, `y`, `size_cells`, `rotation`, `locked`, `visibility_mode`, `visible_on_display`"], ["`drawings`", "`id` (`scene_id`, `created_by_user_id`)", "`kind` (`freehand`\\|`rect`\\|`circle`\\|`arrow`\\|`text`), `data_json`"], ["`map_pins`", "`id` (`scene_id`, `target_scene_id`, `target_entity_id`)", "`x`, `y`, `link_type` (`none`\\|`scene`\\|`entity`), `visibility_mode`"], ["`visibility_rules`", "`id` (`UNIQUE(target_type, target_id, user_id)`)", "`target_type`, `target_id`, `user_id`, `can_view`, `can_edit`"]]}]}, {"heading": "Internal Mechanics: Auth, Projection & Export/Import", "blocks": [{"type": "subheading", "text": "Authentication & Authorization (`server/src/auth/`)"}, {"type": "list", "items": ["**Password hashing**: 16-byte random salt + `crypto.scryptSync(password, salt, 64)` compared with `crypto.timingSafeEqual`.", "**Session cookies**: HMAC-SHA256 signed `rpg_session` cookie (`httpOnly: true`, `sameSite: 'lax'`, `path: '/'`, `secure: COOKIE_SECURE === 'true'`). Every request re-verifies the user row exists in SQLite.", "**First-run bootstrap**: When `SELECT COUNT(*) FROM users` is `0`, `POST /api/auth/register` allows `role: 'gm'` regardless of `ALLOW_GM_SIGNUP`."]}, {"type": "subheading", "text": "Server-Side Visibility & Fog Projection (`server/src/services/projection.ts`)"}, {"type": "p", "text": "Neither Players nor Table Displays ever receive raw database rows. `projectCampaignState` and `projectSceneDetail` filter every object through `canViewerSeeItem(viewer, item, rule)` and strip `gmNotes`, `inviteCode`, `displayToken`, and `members` for non-GM viewers."}, {"type": "callout", "kind": "warning", "title": "Fog-of-War Coordinate Stripping", "text": "For `player` and `display` viewers, whenever `scene.fog.enabled` is true, any token or map pin whose center `(x, y)` evaluates `isPointFogged(x, y, scene.fog) === true` is omitted before serialization. Moving a token across a fog boundary over WebSockets downgrades `token:moved` to a full `scene:updated` projection so hidden coordinates never leak."}, {"type": "subheading", "text": "Portable ZIP Bundles (`server/src/services/exportImport.ts`)"}, {"type": "p", "text": "`exportCampaignZip` packages `campaign.json` (`CampaignExportBundle`, `version: 1`) plus binary files under `assets/<assetId>.<ext>`. `importCampaignZip` validates entries against path traversal (`..`, leading `/`, backslashes), allocates fresh UUIDs for every campaign/template/entity/scene/token/drawing/pin/asset (preserving `parent_scene_id` hierarchy), generates fresh `invite_code` and `display_token`, maps `custom` visibility safely to `gm_only`, and commits inside a single SQLite transaction."}]}, {"heading": "WebSocket Event Protocol (`/ws`)", "blocks": [{"type": "p", "text": "`server/src/ws/hub.ts` attaches a `WebSocketServer({ noServer: true })` to Fastify's HTTP `upgrade` listener on `/ws`. Upgrades require either a valid `rpg_session` cookie for a member of `?campaignId=` or a matching `?displayToken=`. Invalid upgrades are rejected at HTTP level (`401`/`403`) prior to handshake completion."}, {"type": "table", "headers": ["Direction", "Message `type`", "Auth", "Behavior"], "rows": [["C2S", "`ping`", "Any", "Replies `{ type: 'pong' }`"], ["C2S", "`gm:watch_scene`", "GM", "Switches GM socket's private `watchedSceneId` for staging without affecting Players/Display"], ["C2S", "`scene:activate`", "GM", "Sets `campaigns.active_scene_id`, optionally publishes visibility, broadcasts `state:snapshot`"], ["C2S", "`token:upsert` / `token:delete`", "GM / Editor", "Creates/updates/removes token and broadcasts `scene:updated`"], ["C2S", "`token:move`", "GM / Owner", "Moves unlocked token; emits `token:moved` or fog-safe `scene:updated`"], ["C2S", "`drawing:add` / `drawing:delete`", "GM / Player*", "Adds or deletes vector drawing (*requires `settings.allowPlayerDrawing`)"], ["C2S", "`pin:upsert` / `pin:delete`", "GM", "Manages world/sub-map pins and broadcasts `scene:updated`"], ["C2S", "`fog:op` / `fog:update`", "GM", "Appends fog operation or updates fog state; re-projects all viewers"], ["C2S", "`turn_tracker:update`", "GM", "Updates initiative round/entries and broadcasts filtered `turn_tracker:updated`"], ["C2S", "`display:viewport`", "GM", "Pushes `{ sceneId, x, y, scale }` pan/zoom to connected Table Display sockets"], ["S2C", "`state:snapshot` / `scene:updated`", "Server", "Authoritative projected campaign or scene state"], ["S2C", "`entity:updated`", "Server", "Signals client to refresh visible entities via REST"]]}]}, {"heading": "Konva Canvas & Map Engine Architecture", "blocks": [{"type": "p", "text": "`client/src/components/map/MapStage.tsx` renders a seven-layer `<Stage>` scaled via wheel zoom-to-pointer (`0.15x` to `4.0x`) and responsive `ResizeObserver` sizing:"}, {"type": "list", "items": ["**1. BackgroundLayer (`listening={false}`)**: Solid scene backdrop `<Rect>` + cached asset `<Image>` loaded via `/api/assets/:id`.", "**2. GridLayer (`listening={false}`)**: Single batched `<Shape sceneFunc>` drawing `square`, `hex_pointy`, or `hex_flat` cells using `shared/src/grid.ts` plus monospace coordinate labels when `scale >= 0.45`.", "**3. DrawingLayer**: Renders `freehand`, `rect`, `circle`, `arrow`, and `text` primitives plus dashed live drag previews.", "**4. PinLayer**: Clickable map pins (`linkType: 'scene' | 'entity' | 'none'`) jumping directly into child scenes or opening linked entity sheets.", "**5. TokenLayer**: Circular-clipped avatar tokens sized by `sizeCells * cellSize`, supporting grid-snapped drag via `snapToGrid`.", "**6. FogLayer (`opacity={isGm ? 0.55 : 1}`)**: Replays ordered `FogOperation` entries using `globalCompositeOperation=\"destination-out\"` for `reveal` and `\"source-over\"` for `hide` inside an isolated Konva `<Layer>`.", "**7. ToolPreviewLayer**: Renders live GM fog brush/rect/polygon outlines during drag."]}]}, {"heading": "Developer Tutorial: Adding a Custom Sheet Field Type", "blocks": [{"type": "p", "text": "Because character sheets are schema-driven across `shared`, `server`, and `client`, adding a new `FieldType` (e.g., `'clock'` for Blades-style progress clocks) requires touching only 3 locations:"}, {"type": "list", "items": ["1. Add `'clock'` to the `FieldType` union in `shared/src/types.ts` and rebuild `@rpg-manager/shared` (`npm -w shared run build`).", "2. Allow `'clock'` in `VALID_FIELD_TYPES` inside `server/src/services/templates.ts`.", "3. Add the renderer branch in `FieldCell` inside `client/src/components/entities/EntitySheetModal.tsx` and list `'clock'` in `FIELD_TYPES` in `TemplateEditorModal.tsx`."]}, {"type": "code", "file": "Verify across all workspaces", "code": "npm run typecheck && npm test"}]}], "date": "2026-12-03"};
+document.getElementById('title').textContent = DATA.title || 'Untitled';
+document.getElementById('summary').textContent = DATA.summary || '';
+
+const meta = document.getElementById('meta');
+if (DATA.date) meta.innerHTML += `<span>Saved: ${DATA.date}</span>`;
+(DATA.tags || []).forEach(t => {
+  const s = document.createElement('span');
+  s.className = 'tag';
+  s.textContent = t;
+  meta.appendChild(s);
+});
+
+const toc = document.getElementById('toc');
+const content = document.getElementById('content');
+
+function renderInline(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+}
+
+(DATA.sections || []).forEach((sec, idx) => {
+  const secId = 'sec-' + idx;
+  const h2 = document.createElement('h2');
+  h2.id = secId;
+  h2.textContent = `${idx + 1}. ${sec.heading}`;
+  content.appendChild(h2);
+
+  const link = document.createElement('a');
+  link.href = '#' + secId;
+  link.textContent = `${idx + 1}. ${sec.heading}`;
+  toc.appendChild(link);
+
+  (sec.blocks || []).forEach(b => {
+    if (b.type === 'subheading') {
+      const subId = secId + '-' + Math.random().toString(36).slice(2, 6);
+      const h3 = document.createElement('h3');
+      h3.id = subId;
+      h3.textContent = b.text;
+      content.appendChild(h3);
+      const sl = document.createElement('a');
+      sl.className = 'sub';
+      sl.href = '#' + subId;
+      sl.textContent = b.text;
+      toc.appendChild(sl);
+    } else if (b.type === 'p') {
+      const p = document.createElement('p');
+      p.innerHTML = renderInline(b.text);
+      content.appendChild(p);
+    } else if (b.type === 'list') {
+      const ul = document.createElement('ul');
+      (b.items || []).forEach(it => {
+        const li = document.createElement('li');
+        li.innerHTML = renderInline(it);
+        ul.appendChild(li);
+      });
+      content.appendChild(ul);
+    } else if (b.type === 'callout') {
+      const div = document.createElement('div');
+      div.className = 'callout ' + (b.kind || 'note');
+      div.innerHTML = `<div class="callout-title">${b.title || b.kind || 'Note'}</div><div>${renderInline(b.text)}</div>`;
+      content.appendChild(div);
+    } else if (b.type === 'code') {
+      const wrap = document.createElement('div');
+      wrap.className = 'code-wrap';
+      const head = document.createElement('div');
+      head.className = 'code-head';
+      head.innerHTML = `<span>${b.file || b.lang || 'shell'}</span>`;
+      const btn = document.createElement('button');
+      btn.className = 'copy-btn';
+      btn.textContent = 'Copy';
+      btn.onclick = async () => {
+        await navigator.clipboard.writeText(b.code || '');
+        btn.textContent = 'Copied';
+        setTimeout(() => btn.textContent = 'Copy', 1200);
+      };
+      head.appendChild(btn);
+      const pre = document.createElement('pre');
+      pre.textContent = b.code || '';
+      wrap.appendChild(head);
+      wrap.appendChild(pre);
+      content.appendChild(wrap);
+    } else if (b.type === 'table') {
+      const tbl = document.createElement('table');
+      if (b.headers) {
+        const tr = document.createElement('tr');
+        b.headers.forEach(h => { const th = document.createElement('th'); th.textContent = h; tr.appendChild(th); });
+        tbl.appendChild(tr);
+      }
+      (b.rows || []).forEach(row => {
+        const tr = document.createElement('tr');
+        row.forEach(cell => { const td = document.createElement('td'); td.innerHTML = renderInline(cell); tr.appendChild(td); });
+        tbl.appendChild(tr);
+      });
+      content.appendChild(tbl);
+    }
+  });
+});
+</script>
+</body>
+</html>

@@ -4,3 +4,9 @@ dist/
 *.tsbuildinfo
 .env
 data/
+.DS_Store
+
+# Local tooling / test output
+coverage/
+*.log
+.vite/

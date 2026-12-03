@@ -1,0 +1,169 @@
+# rpg-manager — Developer & Architecture Wiki
+
+- **Date:** 2026-12-03
+- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker
+
+Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.
+
+> Interactive standalone Arch Wiki page: [`index.html`](index.html)
+
+## Contents
+
+1. **Technical Stack & Monorepo Layout**
+2. **Runtime Architecture & Composition Root**
+3. **Build Process, Typechecking & Testing**
+4. **SQLite Schema & Persistence Contracts**
+5. **Internal Mechanics: Auth, Projection & Export/Import**
+   - Authentication & Authorization (`server/src/auth/`)
+   - Server-Side Visibility & Fog Projection (`server/src/services/projection.ts`)
+   - Portable ZIP Bundles (`server/src/services/exportImport.ts`)
+6. **WebSocket Event Protocol (`/ws`)**
+7. **Konva Canvas & Map Engine Architecture**
+8. **Developer Tutorial: Adding a Custom Sheet Field Type**
+
+## 1. Technical Stack & Monorepo Layout
+
+`rpg-manager` is a single-repository npm workspaces monorepo (`type: "module"`, Node.js `>=24.0.0`, tested on Node.js `v26.13.1`) split into three packages compiled with TypeScript `^5.8.0`:
+
+| Workspace | Package Name | Runtime / Libraries | Responsibility |
+| --- | --- | --- | --- |
+| `shared/` | `@rpg-manager/shared` | Pure TypeScript (`ES2023` / `NodeNext`) | Canonical DTOs, starter presets, square/hex grid math, fog evaluator, visibility predicate |
+| `server/` | `@rpg-manager/server` | Fastify 5, `@fastify/cookie`, `@fastify/multipart`, `@fastify/static`, `ws`, `jszip`, `node:sqlite` | REST API, WebSocket hub, projection engine, SQLite persistence, asset storage, ZIP export/import, SPA host |
+| `client/` | `@rpg-manager/client` | React 19.3, Vite 6, Tailwind CSS v4, Konva 10 + `react-konva`, `lucide-react` | Tactical dark UI, campaign workspace, entity/template editors, Konva map engine, Table Display SPA |
+
+**Directory Layout**
+```
+rpg-manager/
+├── shared/src/{types,presets,grid,fog,visibility}.ts
+├── server/src/{app,index,config}.ts
+├── server/src/db/{sqlite,schema}.ts
+├── server/src/auth/{crypto,middleware}.ts
+├── server/src/services/{permissions,templates,projection,exportImport}.ts
+├── server/src/routes/{auth,campaigns,assets,templates,entities,scenes,exportImport}.ts
+├── server/src/ws/hub.ts
+├── client/src/{App,main,index.css}
+├── client/src/api/client.ts
+├── client/src/hooks/useCampaignSocket.ts
+├── client/src/pages/{CampaignWorkspace,TableDisplayPage}.tsx
+└── client/src/components/{AuthScreen,CampaignLobby,LayoutShell,VisibilityModal,TurnTrackerPanel,CampaignSettingsModal}.tsx
+```
+
+
+## 2. Runtime Architecture & Composition Root
+
+In production, `server/src/index.ts` boots a single Node.js process via `buildApp()` in `server/src/app.ts` listening on `0.0.0.0:${PORT}` (default `3000`).
+
+- **Data directory bootstrap**: Ensures `${DATA_DIR}`, `${DATA_DIR}/uploads`, and `${DATA_DIR}/.session-secret` exist before accepting traffic.
+- **SQLite & migrations**: Opens `${DATA_DIR}/rpg-manager.db` via `node:sqlite` (`DatabaseSync`) with zero native C++ addons and executes idempotent `CREATE TABLE IF NOT EXISTS` + index DDL via `initSchema(db)`.
+- **Fastify plugins & routes**: Registers `@fastify/cookie`, `@fastify/multipart` (bounded by `MAX_UPLOAD_MB`), attaches `attachWebSocketHub(app, db, config)` on `app.server` `upgrade`, and mounts all 7 route plugins under `/api/...`.
+- **Static SPA & deep-link fallback**: Serves `client/dist` via `@fastify/static` (`wildcard: false`). Any `GET` request not matching `/api/*`, `/ws`, or a static asset falls back to `client/dist/index.html` so `/display/:campaignId?token=...` and `/campaigns/:id` survive hard browser reloads.
+
+> **NOTE — Session Secret Persistence:** If `SESSION_SECRET` is unset, `server/src/config.ts` generates 32 random bytes and persists them to `${DATA_DIR}/.session-secret` (`0600`). Single-command `docker compose up` keeps user cookies valid across container restarts.
+
+
+## 3. Build Process, Typechecking & Testing
+
+`@rpg-manager/shared` compiles TypeScript declarations and ESM output into `shared/dist/` (`npm -w shared run build`), which both `server` and `client` consume via workspace symlinks.
+
+**Root Build & Verification Commands**
+```
+npm install                  # Links shared, server, client workspaces
+npm run typecheck            # tsc --noEmit across shared, server, client
+npm run build                # Builds shared/dist, server/dist, client/dist
+npm test                     # Runs Vitest suites in shared (node), server (node), client (jsdom)
+npm start                    # Runs node server/dist/index.js
+```
+
+| Suite | Environment | Coverage Focus |
+| --- | --- | --- |
+| `shared/src/__tests__/grid-fog.test.ts` | Node | Square snap, pointy/flat hex round-trips, `isPointFogged` composite shapes, `canViewerSeeItem` |
+| `server/src/__tests__/auth-campaigns.test.ts` | Node + Fastify inject | First-GM bootstrap, `scrypt` login, invite join, role guards, MIME/size asset checks |
+| `server/src/__tests__/entities-export.test.ts` | Node + Fastify inject | Template schema validation, `gmNotes` stripping, `visibility_rules`, remapped ZIP round-trip |
+| `server/src/__tests__/ws-projection.test.ts` | Node + live HTTP/WS | Simultaneous GM/Player/Display sockets, staging isolation, fog-boundary `token:move` |
+| `server/src/__tests__/integration-e2e.test.ts` | Node + live HTTP/WS | End-to-end lifecycle from GM registration through ZIP export/import & SPA fallback |
+| `client/src/__tests__/{auth,entities,map-konva}.test.tsx` | jsdom + RTL | Auth/lobby flows, dynamic sheet/template/visibility UI, Konva layer stack & Table Display |
+
+
+## 4. SQLite Schema & Persistence Contracts
+
+`server/src/db/sqlite.ts` wraps `node:sqlite` (`DatabaseSync`) with `PRAGMA journal_mode = WAL`, `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, and nested savepoint-capable `db.transaction(fn)`.
+
+| Table | Primary Key / FKs | JSON / Key Columns |
+| --- | --- | --- |
+| `users` | `id` (`username` UNIQUE NOCASE) | `password_hash` (`salt:scrypt`), `role` (`gm`\|`player`) |
+| `campaigns` | `id` (`owner_gm_id` -> `users`) | `invite_code`, `display_token`, `active_scene_id`, `turn_tracker_json`, `settings_json` |
+| `campaign_members` | `(campaign_id, user_id)` | `role` (`gm`\|`player`), `joined_at` |
+| `assets` | `id` (`campaign_id` -> `campaigns`) | `mime_type`, `size_bytes`, `storage_rel_path` (`<campaignId>/<assetId>.<ext>`) |
+| `entity_templates` | `id` (`campaign_id` -> `campaigns`) | `category`, `schema_json` (`TemplateSection[]`), `is_preset` |
+| `entities` | `id` (`template_id`, `owner_user_id`, `portrait_asset_id`) | `data_json`, `gm_notes`, `tags_json`, `visibility_mode`, `visible_on_display` |
+| `scenes` | `id` (`parent_scene_id` -> `scenes`, `background_asset_id`) | `map_type`, `width`, `height`, `grid_json`, `fog_json`, `visibility_mode`, `visible_on_display` |
+| `tokens` | `id` (`scene_id`, `entity_id`, `owner_user_id`, `image_asset_id`) | `x`, `y`, `size_cells`, `rotation`, `locked`, `visibility_mode`, `visible_on_display` |
+| `drawings` | `id` (`scene_id`, `created_by_user_id`) | `kind` (`freehand`\|`rect`\|`circle`\|`arrow`\|`text`), `data_json` |
+| `map_pins` | `id` (`scene_id`, `target_scene_id`, `target_entity_id`) | `x`, `y`, `link_type` (`none`\|`scene`\|`entity`), `visibility_mode` |
+| `visibility_rules` | `id` (`UNIQUE(target_type, target_id, user_id)`) | `target_type`, `target_id`, `user_id`, `can_view`, `can_edit` |
+
+
+## 5. Internal Mechanics: Auth, Projection & Export/Import
+
+### Authentication & Authorization (`server/src/auth/`)
+
+- **Password hashing**: 16-byte random salt + `crypto.scryptSync(password, salt, 64)` compared with `crypto.timingSafeEqual`.
+- **Session cookies**: HMAC-SHA256 signed `rpg_session` cookie (`httpOnly: true`, `sameSite: 'lax'`, `path: '/'`, `secure: COOKIE_SECURE === 'true'`). Every request re-verifies the user row exists in SQLite.
+- **First-run bootstrap**: When `SELECT COUNT(*) FROM users` is `0`, `POST /api/auth/register` allows `role: 'gm'` regardless of `ALLOW_GM_SIGNUP`.
+
+### Server-Side Visibility & Fog Projection (`server/src/services/projection.ts`)
+
+Neither Players nor Table Displays ever receive raw database rows. `projectCampaignState` and `projectSceneDetail` filter every object through `canViewerSeeItem(viewer, item, rule)` and strip `gmNotes`, `inviteCode`, `displayToken`, and `members` for non-GM viewers.
+
+> **WARNING — Fog-of-War Coordinate Stripping:** For `player` and `display` viewers, whenever `scene.fog.enabled` is true, any token or map pin whose center `(x, y)` evaluates `isPointFogged(x, y, scene.fog) === true` is omitted before serialization. Moving a token across a fog boundary over WebSockets downgrades `token:moved` to a full `scene:updated` projection so hidden coordinates never leak.
+
+### Portable ZIP Bundles (`server/src/services/exportImport.ts`)
+
+`exportCampaignZip` packages `campaign.json` (`CampaignExportBundle`, `version: 1`) plus binary files under `assets/<assetId>.<ext>`. `importCampaignZip` validates entries against path traversal (`..`, leading `/`, backslashes), allocates fresh UUIDs for every campaign/template/entity/scene/token/drawing/pin/asset (preserving `parent_scene_id` hierarchy), generates fresh `invite_code` and `display_token`, maps `custom` visibility safely to `gm_only`, and commits inside a single SQLite transaction.
+
+
+## 6. WebSocket Event Protocol (`/ws`)
+
+`server/src/ws/hub.ts` attaches a `WebSocketServer({ noServer: true })` to Fastify's HTTP `upgrade` listener on `/ws`. Upgrades require either a valid `rpg_session` cookie for a member of `?campaignId=` or a matching `?displayToken=`. Invalid upgrades are rejected at HTTP level (`401`/`403`) prior to handshake completion.
+
+| Direction | Message `type` | Auth | Behavior |
+| --- | --- | --- | --- |
+| C2S | `ping` | Any | Replies `{ type: 'pong' }` |
+| C2S | `gm:watch_scene` | GM | Switches GM socket's private `watchedSceneId` for staging without affecting Players/Display |
+| C2S | `scene:activate` | GM | Sets `campaigns.active_scene_id`, optionally publishes visibility, broadcasts `state:snapshot` |
+| C2S | `token:upsert` / `token:delete` | GM / Editor | Creates/updates/removes token and broadcasts `scene:updated` |
+| C2S | `token:move` | GM / Owner | Moves unlocked token; emits `token:moved` or fog-safe `scene:updated` |
+| C2S | `drawing:add` / `drawing:delete` | GM / Player* | Adds or deletes vector drawing (*requires `settings.allowPlayerDrawing`) |
+| C2S | `pin:upsert` / `pin:delete` | GM | Manages world/sub-map pins and broadcasts `scene:updated` |
+| C2S | `fog:op` / `fog:update` | GM | Appends fog operation or updates fog state; re-projects all viewers |
+| C2S | `turn_tracker:update` | GM | Updates initiative round/entries and broadcasts filtered `turn_tracker:updated` |
+| C2S | `display:viewport` | GM | Pushes `{ sceneId, x, y, scale }` pan/zoom to connected Table Display sockets |
+| S2C | `state:snapshot` / `scene:updated` | Server | Authoritative projected campaign or scene state |
+| S2C | `entity:updated` | Server | Signals client to refresh visible entities via REST |
+
+
+## 7. Konva Canvas & Map Engine Architecture
+
+`client/src/components/map/MapStage.tsx` renders a seven-layer `<Stage>` scaled via wheel zoom-to-pointer (`0.15x` to `4.0x`) and responsive `ResizeObserver` sizing:
+
+- **1. BackgroundLayer (`listening={false}`)**: Solid scene backdrop `<Rect>` + cached asset `<Image>` loaded via `/api/assets/:id`.
+- **2. GridLayer (`listening={false}`)**: Single batched `<Shape sceneFunc>` drawing `square`, `hex_pointy`, or `hex_flat` cells using `shared/src/grid.ts` plus monospace coordinate labels when `scale >= 0.45`.
+- **3. DrawingLayer**: Renders `freehand`, `rect`, `circle`, `arrow`, and `text` primitives plus dashed live drag previews.
+- **4. PinLayer**: Clickable map pins (`linkType: 'scene' | 'entity' | 'none'`) jumping directly into child scenes or opening linked entity sheets.
+- **5. TokenLayer**: Circular-clipped avatar tokens sized by `sizeCells * cellSize`, supporting grid-snapped drag via `snapToGrid`.
+- **6. FogLayer (`opacity={isGm ? 0.55 : 1}`)**: Replays ordered `FogOperation` entries using `globalCompositeOperation="destination-out"` for `reveal` and `"source-over"` for `hide` inside an isolated Konva `<Layer>`.
+- **7. ToolPreviewLayer**: Renders live GM fog brush/rect/polygon outlines during drag.
+
+
+## 8. Developer Tutorial: Adding a Custom Sheet Field Type
+
+Because character sheets are schema-driven across `shared`, `server`, and `client`, adding a new `FieldType` (e.g., `'clock'` for Blades-style progress clocks) requires touching only 3 locations:
+
+- 1. Add `'clock'` to the `FieldType` union in `shared/src/types.ts` and rebuild `@rpg-manager/shared` (`npm -w shared run build`).
+- 2. Allow `'clock'` in `VALID_FIELD_TYPES` inside `server/src/services/templates.ts`.
+- 3. Add the renderer branch in `FieldCell` inside `client/src/components/entities/EntitySheetModal.tsx` and list `'clock'` in `FIELD_TYPES` in `TemplateEditorModal.tsx`.
+
+**Verify across all workspaces**
+```
+npm run typecheck && npm test
+```
