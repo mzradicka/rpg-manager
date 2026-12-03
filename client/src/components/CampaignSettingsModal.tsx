@@ -20,6 +20,7 @@ import {
   Save,
   Settings,
   Shield,
+  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -31,6 +32,8 @@ export interface CampaignSettingsModalProps {
   isGm: boolean;
   onClose: () => void;
   onUpdated: (campaign: CampaignSummaryDTO) => void;
+  /** Opens the per-user BYOK AI settings modal; row hidden when omitted. */
+  onOpenAiSettings?: () => void;
 }
 
 function messageOf(error: unknown): string {
@@ -57,6 +60,7 @@ export function CampaignSettingsModal({
   isGm,
   onClose,
   onUpdated,
+  onOpenAiSettings,
 }: CampaignSettingsModalProps) {
   const [name, setName] = useState(campaign.name);
   const [description, setDescription] = useState(campaign.description);
@@ -260,6 +264,27 @@ export function CampaignSettingsModal({
                 </label>
               </div>
             </section>
+
+            {onOpenAiSettings ? (
+              <section className="tactical-panel-raised flex flex-wrap items-center justify-between gap-2 p-2.5">
+                <span className="min-w-0">
+                  <span className="tactical-label mb-1 flex items-center gap-1.5">
+                    <Sparkles size={12} className="text-gm" aria-hidden="true" />
+                    AI Assistant (BYOK)
+                  </span>
+                  <span className="block text-[11px] text-ink-dim">
+                    Connect your own OpenAI-compatible provider for the AI Co-GM.
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className="tactical-btn"
+                  onClick={onOpenAiSettings}
+                >
+                  Configure AI API
+                </button>
+              </section>
+            ) : null}
 
             {isGm ? (
               <>

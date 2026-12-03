@@ -7,6 +7,11 @@
  */
 
 import type {
+  AiChatRequest,
+  AiChatResponse,
+  AiConfigDTO,
+  AiTestRequest,
+  AiTestResult,
   AssetDTO,
   CampaignMemberDTO,
   CampaignSettings,
@@ -28,6 +33,7 @@ import type {
   TurnTrackerState,
   UpsertPinInput,
   UpsertTokenInput,
+  UpdateAiConfigInput,
   UserDTO,
   UserRole,
   VisibilityMode,
@@ -681,6 +687,32 @@ export const exportImportApi = {
       method: 'POST',
       body: form,
     });
+  },
+};
+
+/* --------------------------------------------------------------------------
+ * AI Assistant (BYOK)
+ * ------------------------------------------------------------------------ */
+
+export const aiApi = {
+  getConfig(): Promise<AiConfigDTO> {
+    return apiRequest<AiConfigDTO>('/ai/config');
+  },
+
+  saveConfig(input: UpdateAiConfigInput): Promise<AiConfigDTO> {
+    return jsonRequest<AiConfigDTO>('/ai/config', 'PUT', input);
+  },
+
+  testConnection(input: AiTestRequest = {}): Promise<AiTestResult> {
+    return jsonRequest<AiTestResult>('/ai/test', 'POST', input);
+  },
+
+  chat(campaignId: string, input: AiChatRequest): Promise<AiChatResponse> {
+    return jsonRequest<AiChatResponse>(
+      `/campaigns/${segment(campaignId)}/ai/chat`,
+      'POST',
+      input,
+    );
   },
 };
 
