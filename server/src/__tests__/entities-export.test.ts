@@ -1271,15 +1271,39 @@ describe('entity routes', () => {
     expect(denied.statusCode).toBe(403);
     expect(json(denied)).toMatchObject({ error: 'forbidden_entity' });
 
-    // The entity owner (without any rule) may still edit their own sheet.
+    // The entity owner (without any rule) may still edit their own sheet,
+    // including its layout and portrait, but never the GM-only columns.
     const ownerEdit = await http(harness, {
       method: 'PATCH',
       url: `/api/campaigns/${campaign.id}/entities/${fixture.heroEntityId}`,
       token: player.token,
-      payload: { name: 'Tim the Braver', data: { strength: 13 } },
+      payload: {
+        name: 'Tim the Braver',
+        data: { strength: 13 },
+        templateId: null,
+        portraitAssetId: fixture.webpAssetId,
+        visibleOnDisplay: false,
+        ownerUserId: gm.user.id,
+      },
     });
     expect(ownerEdit.statusCode).toBe(200);
-    expect(json<{ entity: EntityDTO }>(ownerEdit).entity.name).toBe('Tim the Braver');
+    const afterOwnerEdit = json<{ entity: EntityDTO }>(ownerEdit).entity;
+    expect(afterOwnerEdit.name).toBe('Tim the Braver');
+    expect(afterOwnerEdit.templateId).toBeNull();
+    expect(afterOwnerEdit.portraitAssetId).toBe(fixture.webpAssetId);
+    expect(afterOwnerEdit.visibleOnDisplay).toBe(true);
+    expect(afterOwnerEdit.ownerUserId).toBe(player.user.id);
+    expect(
+      harness.db.get(
+        'SELECT template_id, portrait_asset_id, visible_on_display, owner_user_id FROM entities WHERE id = ?',
+        fixture.heroEntityId,
+      ),
+    ).toMatchObject({
+      template_id: null,
+      portrait_asset_id: fixture.webpAssetId,
+      visible_on_display: 1,
+      owner_user_id: player.user.id,
+    });
 
     // Strangers cannot edit anything even with a valid session.
     const stranger = await register(harness, 'nadia_outsider', 'player');

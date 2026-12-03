@@ -270,7 +270,7 @@ function readNullableId(value: unknown): string | null | undefined {
 
 /**
  * PATCH semantics for the FK columns: absent keeps the current value, `null`
- * clears it, and players never get to touch them at all.
+ * clears it. `enabled` is false for the columns only a GM may move.
  */
 function resolveIdField(
   body: Record<string, unknown>,
@@ -438,17 +438,19 @@ export const entityRoutes: FastifyPluginAsync<EntityRouteOptions> = async (
 
       let next: EntityDTO;
       try {
-        const templateId = resolveIdField(body, 'templateId', current.templateId, isGm);
+        // Sheet layout + portrait are ordinary content: an editor may change them.
+        const templateId = resolveIdField(body, 'templateId', current.templateId, true);
         assertTemplateReference(db, campaignId, templateId);
 
         const portraitAssetId = resolveIdField(
           body,
           'portraitAssetId',
           current.portraitAssetId,
-          isGm,
+          true,
         );
         assertAssetReference(db, campaignId, portraitAssetId);
 
+        // Ownership stays a GM decision.
         const ownerUserId = resolveIdField(body, 'ownerUserId', current.ownerUserId, isGm);
         assertOwnerReference(db, campaignId, ownerUserId);
 
