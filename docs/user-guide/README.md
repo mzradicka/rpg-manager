@@ -1,7 +1,7 @@
 # rpg-manager — User & Self-Hosting Guide
 
-- **Date:** 2026-12-03
-- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display
+- **Date:** 2026-12-03 (updated 2026-12-04)
+- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial
 
 Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.
 
@@ -23,6 +23,7 @@ Setup, deployment, and gameplay guide for Game Masters and Players running self-
    - Casting to a Shared TV or Monitor
    - Exporting & Importing Campaigns
 9. **Tutorial: Running Your First 5-Minute Session**
+10. **AI Co-GM, Undo/Redo & Quality-of-Life Shortcuts**
 
 ## 1. Overview & Key Concepts
 
@@ -130,3 +131,12 @@ In **Campaign Settings**, click **Export Campaign (.zip)** to download a full po
 - 3. In **Scenes**, create a battle map, upload your map PNG/JPG, enable a Square or Hex grid, and turn on **Fog of War** (`Default Hidden`).
 - 4. In the right **Entities** panel, create a character from *Minimal Homebrew*, set visibility to **All Players** + **TV**, and click **Place Token**.
 - 5. Click **Push Scene Live**, reveal the starting room with the **Fog Reveal Brush**, and drag tokens in real time.
+
+
+## 10. AI Co-GM, Undo/Redo & Quality-of-Life Shortcuts
+
+- **Drag & Drop Characters**: Drag any character/NPC directly from the right **Entities** panel onto the map canvas to spawn a grid-snapped token, or drag tokens across the map and double-click any token to open its sheet.
+- **Fog of War Shapes**: In the **Fog** popover, use **Brush**, **Rectangle**, **Circle**, or **Polygon** (click vertices, double-click / `Enter` / click first point to close, `Escape` to cancel), plus **Reveal All** and **Hide All**.
+- **Undo/Redo & Shortcuts**: `Ctrl+Z` / `Ctrl+Y` (`Cmd+Z` / `Cmd+Shift+Z`) undo/redo map edits; `V` Select, `H` Pan, `M` Measure Ruler, `F` Fit View, `Delete` remove selected token, `?` reopen the **Welcome Tutorial**.
+- **Quick Dice & Token Bar**: Use the top-bar **Dice** roller (`2d6+4`, `d20`, etc.) and the floating token quick bar (`0.5x–3x` scale, `+45°` rotate, lock, visibility).
+- **BYOK AI Co-GM**: Open **AI Settings** (top bar or Campaign Settings) to connect OpenAI, OpenRouter, Google Gemini, or local Ollama, then chat in the **AI Co-GM** sidebar tab and create suggested NPCs/items in one click.

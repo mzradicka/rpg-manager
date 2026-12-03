@@ -1,55 +1,89 @@
 /**
  * Dense 3-pane tactical campaign workspace (spec Sections 2, 4, 5).
  *
- * Left sidebar (272px): hierarchical `SceneTreePanel` + `TurnTrackerPanel`.
- * Center viewport: `MapToolbar` stacked over the full Konva `MapStage`
- * (staging banner, inline pin-creator popover, selected-token action bar).
- * Right sidebar (320px): `EntityListPanel` roster.
+ * Left sidebar (272px, collapsible): hierarchical `SceneTreePanel` +
+ * `TurnTrackerPanel`. Center viewport: grouped `MapToolbar` stacked over the
+ * full Konva `MapStage` (staging banner, inline pin-creator popover,
+ * selected-token quick bar). Right sidebar (320px, collapsible): `Entities`
+ * and `AI Co-GM` tabs over the roster / BYOK assistant.
+ *
+ * Every reversible map mutation (fog ops, token moves/spawns/deletes,
+ * drawings, pins) flows through `useUndoRedo` with client-generated UUIDs so
+ * undo/redo restores or removes the exact row. Keyboard shortcuts (`Ctrl+Z`,
+ * `Ctrl+Y`, `V`/`H`/`M`/`F`, `Delete`, `Escape`, `?`) are suppressed while
+ * typing or while any modal is open.
  *
  * All live state flows through `useCampaignSocket` — the server is the only
  * author of `state:snapshot` / `scene:updated` frames, so hidden scenes,
  * fogged tokens and GM notes can never leak into this projection. Modals
- * (entity sheet, template editor, visibility, campaign settings) are wired
- * here and perform their own REST mutations; the WS hub mirrors the result
- * to every connected client.
+ * (entity sheet, template editor, visibility, campaign settings, AI
+ * provider) are wired here and perform their own REST mutations; the WS hub
+ * mirrors the result to every connected client.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  Copy,
   Eye,
+  FileText,
   Layers,
   Lock,
   MapPin,
+  MonitorPlay,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  RotateCw,
   Settings,
   Shield,
+  Sparkles,
   Trash2,
   Unlock,
   X,
 } from 'lucide-react';
 import type {
+  CreateDrawingInput,
+  DrawingDTO,
   EntityDTO,
   EntityTemplateDTO,
+  FogOperation,
+  FogState,
   MapPinDTO,
   PinLinkType,
   SceneDetailDTO,
   SceneSummaryDTO,
   TokenDTO,
   TurnTrackerState,
+  UpsertPinInput,
+  UpsertTokenInput,
   VisibilityMode,
   VisibilityTargetType,
 } from '@rpg-manager/shared';
 import { scenesApi, type CreateSceneInput } from '../api/client';
+import { AiAssistantPanel } from '../components/AiAssistantPanel';
+import { AiSettingsModal } from '../components/AiSettingsModal';
 import { CampaignSettingsModal } from '../components/CampaignSettingsModal';
+import { DiceRollerPopover } from '../components/DiceRollerPopover';
 import { LayoutShell } from '../components/LayoutShell';
 import { TurnTrackerPanel } from '../components/TurnTrackerPanel';
 import { EntityListPanel } from '../components/entities/EntityListPanel';
 import { EntitySheetModal } from '../components/entities/EntitySheetModal';
 import { TemplateEditorModal } from '../components/entities/TemplateEditorModal';
-import { MapStage, type MapTool, type MapViewport } from '../components/map/MapStage';
+import {
+  MapStage,
+  type DraggedEntityPayload,
+  type FogPolyState,
+  type MapTool,
+  type MapViewport,
+} from '../components/map/MapStage';
 import { MapToolbar } from '../components/map/MapToolbar';
 import { SceneTreePanel } from '../components/map/SceneTreePanel';
 import { VisibilityModal } from '../components/VisibilityModal';
+import { TutorialModal, hasSeenTutorial } from '../components/TutorialModal';
 import { useCampaignSocket } from '../hooks/useCampaignSocket';
+import { useUndoRedo, type UndoableCommand } from '../hooks/useUndoRedo';
 import { useAuth } from '../state/auth';
 
 export interface CampaignWorkspaceProps {
@@ -76,6 +110,9 @@ interface PinDraft {
   screenX: number;
   screenY: number;
 }
+
+/** Right-sidebar inspector tabs. */
+type RightTab = 'entities' | 'ai';
 
 const EMPTY_TRACKER: TurnTrackerState = {
   round: 1,
@@ -113,6 +150,89 @@ const EMPTY_PIN_FORM: PinFormState = {
   visibleOnDisplay: false,
 };
 
+/** Quick-bar token scales (grid cells). */
+const TOKEN_SCALES = [0.5, 1, 2, 3] as const;
+
+/**
+ * Client-generated UUID. Tokens, drawings and pins are created with these so
+ * undo/redo can remove or restore the exact row instead of a look-alike.
+ */
+function newClientId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+  return `local-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+/** Full-fidelity upsert payload so an undone delete restores the exact token. */
+function tokenToUpsertInput(token: TokenDTO): UpsertTokenInput & {
+  id: string;
+} {
+  return {
+    id: token.id,
+    entityId: token.entityId,
+    ownerUserId: token.ownerUserId,
+    name: token.name,
+    imageAssetId: token.imageAssetId,
+    x: token.x,
+    y: token.y,
+    sizeCells: token.sizeCells,
+    rotation: token.rotation,
+    color: token.color,
+    showLabel: token.showLabel,
+    locked: token.locked,
+    visibilityMode: token.visibilityMode,
+    visibleOnDisplay: token.visibleOnDisplay,
+    meta: token.meta,
+  };
+}
+
+/** Re-create payload for a deleted drawing. */
+function drawingToCreateInput(
+  drawing: DrawingDTO,
+): CreateDrawingInput & { id: string } {
+  return {
+    id: drawing.id,
+    kind: drawing.kind,
+    data: drawing.data,
+    visibilityMode: drawing.visibilityMode,
+    visibleOnDisplay: drawing.visibleOnDisplay,
+  };
+}
+
+/** Re-create payload for a deleted pin. */
+function pinToUpsertInput(pin: MapPinDTO): UpsertPinInput & { id: string } {
+  return {
+    id: pin.id,
+    x: pin.x,
+    y: pin.y,
+    label: pin.label,
+    description: pin.description,
+    icon: pin.icon,
+    color: pin.color,
+    linkType: pin.linkType,
+    targetSceneId: pin.targetSceneId,
+    targetEntityId: pin.targetEntityId,
+    visibilityMode: pin.visibilityMode,
+    visibleOnDisplay: pin.visibleOnDisplay,
+  };
+}
+
+/** Legacy clipboard fallback for browsers without the async clipboard API. */
+function legacyCopyText(value: string): void {
+  const area = document.createElement('textarea');
+  area.value = value;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  const copied = document.execCommand('copy');
+  document.body.removeChild(area);
+  if (!copied) throw new Error('Clipboard copy failed');
+}
+
 export function CampaignWorkspace({
   campaignId,
   onBackToLobby,
@@ -126,13 +246,24 @@ export function CampaignWorkspace({
   const isGm = state?.viewerRole === 'gm';
   const campaign = state?.campaign ?? null;
   const scenes: SceneSummaryDTO[] = state?.scenes ?? [];
-  const serverEntities: EntityDTO[] = state?.entities ?? [];
   const members = state?.members ?? [];
   const activeSceneId = state?.activeSceneId ?? campaign?.activeSceneId ?? null;
   const tracker = campaign?.turnTracker ?? EMPTY_TRACKER;
 
+  /* -- undo/redo stack (reset whenever the campaign table changes) -------- */
+  const {
+    canUndo,
+    canRedo,
+    push: pushUndoCommand,
+    undo: undoCommand,
+    redo: redoCommand,
+    clear: clearUndoStack,
+  } = useUndoRedo();
+
   /* -- template overlay: template routes have no WS broadcast yet --------- */
-  const [templateUpserts, setTemplateUpserts] = useState<EntityTemplateDTO[]>([]);
+  const [templateUpserts, setTemplateUpserts] = useState<EntityTemplateDTO[]>(
+    [],
+  );
   const [templateRemovals, setTemplateRemovals] = useState<string[]>([]);
   const templates = useMemo(() => {
     const byId = new Map<string, EntityTemplateDTO>();
@@ -142,6 +273,15 @@ export function CampaignWorkspace({
     return [...byId.values()];
   }, [state?.templates, templateUpserts, templateRemovals]);
 
+  /* -- entity overlay: entities created through the AI panel appear ------- */
+  const [entityUpserts, setEntityUpserts] = useState<EntityDTO[]>([]);
+  const entities: EntityDTO[] = useMemo(() => {
+    const byId = new Map<string, EntityDTO>();
+    for (const entity of state?.entities ?? []) byId.set(entity.id, entity);
+    for (const entity of entityUpserts) byId.set(entity.id, entity);
+    return [...byId.values()];
+  }, [state?.entities, entityUpserts]);
+
   /* -- local UI state ------------------------------------------------------ */
   const [tool, setTool] = useState<MapTool>('select');
   const [drawColor, setDrawColor] = useState('#f59e0b');
@@ -149,6 +289,9 @@ export function CampaignWorkspace({
   const [fogBrushRadius, setFogBrushRadius] = useState(40);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [fitViewSignal, setFitViewSignal] = useState(0);
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
+  const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
+  const [rightTab, setRightTab] = useState<RightTab>('entities');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateEdit, setTemplateEdit] = useState<EntityTemplateDTO | null>(null);
@@ -157,6 +300,16 @@ export function CampaignWorkspace({
   const [pinDraft, setPinDraft] = useState<PinDraft | null>(null);
   const [pinForm, setPinForm] = useState<PinFormState>(EMPTY_PIN_FORM);
   const [browseScene, setBrowseScene] = useState<SceneDetailDTO | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [aiSettingsOpen, setAiSettingsOpen] = useState(false);
+  /** Bumped after every AI settings save so the assistant reloads config. */
+  const [aiConfigVersion, setAiConfigVersion] = useState(0);
+  const [measureUnitsPerCell, setMeasureUnitsPerCell] = useState(5);
+  const [measureUnitLabel, setMeasureUnitLabel] = useState('ft');
+  const [finishFogPolySignal, setFinishFogPolySignal] = useState(0);
+  const [cancelFogPolySignal, setCancelFogPolySignal] = useState(0);
+  const [activeFogPoly, setActiveFogPoly] = useState<FogPolyState | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
 
   const viewportRef = useRef<MapViewport>({ x: 0, y: 0, scale: 1 });
   const stagePaneRef = useRef<HTMLDivElement | null>(null);
@@ -170,11 +323,20 @@ export function CampaignWorkspace({
   }, [viewedScene, browseScene]);
 
   useEffect(() => {
-    // Leaving the campaign (or a reconnect to a different table) resets browse.
+    // Leaving the campaign (or a reconnect to a different table) resets
+    // browse state, the selection and the undo/redo history.
     setBrowseScene(null);
     setSelectedTokenId(null);
     setPinDraft(null);
-  }, [campaignId]);
+    setEntityUpserts([]);
+    clearUndoStack();
+  }, [campaignId, clearUndoStack]);
+
+  // First visit per browser: the field manual opens automatically until the
+  // user dismisses it; the header `?`/Tutorial trigger reopens it later.
+  useEffect(() => {
+    if (!hasSeenTutorial()) setTutorialOpen(true);
+  }, []);
 
   const displayScene: SceneDetailDTO | null = useMemo(() => {
     if (viewedScene) return viewedScene;
@@ -203,6 +365,13 @@ export function CampaignWorkspace({
     [isGm, socket, campaignId, activeSceneId],
   );
 
+  /* -- tool switching ------------------------------------------------------- */
+
+  const selectTool = useCallback((next: MapTool) => {
+    setTool(next);
+    if (next !== 'pin') setPinDraft(null);
+  }, []);
+
   /* -- token placement helpers --------------------------------------------- */
 
   const canvasCenter = useCallback((): { x: number; y: number } | null => {
@@ -218,6 +387,18 @@ export function CampaignWorkspace({
     };
   }, []);
 
+  const spawnTokenAt = useCallback(
+    (scene: SceneDetailDTO, token: UpsertTokenInput & { id: string }) => {
+      socket.upsertToken(scene.id, token);
+      pushUndoCommand({
+        kind: 'token:create',
+        sceneId: scene.id,
+        token,
+      });
+    },
+    [socket, pushUndoCommand],
+  );
+
   const spawnTokenForEntity = useCallback(
     (entity: EntityDTO) => {
       const scene = displayScene;
@@ -227,7 +408,8 @@ export function CampaignWorkspace({
         y: Math.round(scene.height / 2),
       };
       const live = scene.id === activeSceneId;
-      socket.upsertToken(scene.id, {
+      spawnTokenAt(scene, {
+        id: newClientId(),
         name: entity.name,
         entityId: entity.id,
         imageAssetId: entity.portraitAssetId,
@@ -239,7 +421,82 @@ export function CampaignWorkspace({
         visibleOnDisplay: live && entity.visibleOnDisplay,
       });
     },
-    [displayScene, activeSceneId, socket, canvasCenter],
+    [displayScene, activeSceneId, canvasCenter, spawnTokenAt],
+  );
+
+  /** HTML5 entity drop from the sidebar roster onto the map (GM). */
+  const handleDropEntity = useCallback(
+    (payload: DraggedEntityPayload, x: number, y: number) => {
+      const scene = displayScene;
+      if (!scene) return;
+      const entity =
+        entities.find((item) => item.id === payload.entityId) ?? null;
+      const live = scene.id === activeSceneId;
+      spawnTokenAt(scene, {
+        id: newClientId(),
+        name: entity?.name ?? (payload.name || 'Token'),
+        entityId: payload.entityId,
+        imageAssetId: entity?.portraitAssetId ?? payload.portraitAssetId,
+        ownerUserId: payload.ownerUserId,
+        x,
+        y,
+        sizeCells: 1,
+        visibilityMode: live ? 'all_players' : 'gm_only',
+        visibleOnDisplay: live && (entity?.visibleOnDisplay ?? true),
+      });
+    },
+    [displayScene, entities, activeSceneId, spawnTokenAt],
+  );
+
+  /** Double click on a token opens the linked entity's sheet when it exists. */
+  const openTokenSheet = useCallback(
+    (token: TokenDTO) => {
+      if (!token.entityId) return;
+      const entity = entities.find((item) => item.id === token.entityId);
+      if (entity) setSheet({ entity });
+    },
+    [entities],
+  );
+
+  /** REST patch for quick-bar token mutations (scale, rotation, lock). */
+  const patchToken = useCallback(
+    (token: TokenDTO, patch: Partial<UpsertTokenInput>) => {
+      const scene = displayScene;
+      if (!scene) return;
+      void scenesApi
+        .upsertToken(scene.campaignId ?? campaignId, scene.id, {
+          id: token.id,
+          name: token.name,
+          x: token.x,
+          y: token.y,
+          ...patch,
+        })
+        .catch(() => undefined);
+    },
+    [displayScene, campaignId],
+  );
+
+  const toggleTokenLock = useCallback(
+    (token: TokenDTO) => {
+      patchToken(token, { locked: !token.locked });
+    },
+    [patchToken],
+  );
+
+  /** Undoable token removal (quick bar + Delete/Backspace shortcut). */
+  const deleteToken = useCallback(
+    (token: TokenDTO) => {
+      const scene = displayScene;
+      if (!scene) return;
+      socket.deleteToken(scene.id, token.id);
+      pushUndoCommand({
+        kind: 'token:delete',
+        sceneId: scene.id,
+        token,
+      });
+      setSelectedTokenId(null);
+    },
+    [displayScene, socket, pushUndoCommand],
   );
 
   /* -- pin placement -------------------------------------------------------- */
@@ -261,7 +518,8 @@ export function CampaignWorkspace({
       setPinForm((form) => ({ ...form }));
       return;
     }
-    socket.upsertPin(scene.id, {
+    const pin: UpsertPinInput & { id: string } = {
+      id: newClientId(),
       x: Math.round(pinDraft.x),
       y: Math.round(pinDraft.y),
       label,
@@ -272,54 +530,80 @@ export function CampaignWorkspace({
         pinForm.linkType === 'entity' ? pinForm.targetEntityId || null : null,
       visibilityMode: pinForm.visibilityMode,
       visibleOnDisplay: pinForm.visibleOnDisplay,
-    });
+    };
+    socket.upsertPin(scene.id, pin);
+    pushUndoCommand({ kind: 'pin:create', sceneId: scene.id, pin });
     setPinDraft(null);
     setTool('select');
-  }, [displayScene, pinDraft, pinForm, socket]);
+  }, [displayScene, pinDraft, pinForm, socket, pushUndoCommand]);
 
   const openEntityForPin = useCallback(
     (pin: MapPinDTO) => {
-      const entity = serverEntities.find((item) => item.id === pin.targetEntityId);
+      const entity = entities.find((item) => item.id === pin.targetEntityId);
       if (entity) setSheet({ entity });
     },
-    [serverEntities],
-  );
-
-  /* -- selected token -------------------------------------------------------- */
-
-  const selectedToken: TokenDTO | null =
-    displayScene?.tokens.find((token) => token.id === selectedTokenId) ?? null;
-
-  const toggleTokenLock = useCallback(
-    (token: TokenDTO) => {
-      if (!displayScene) return;
-      void scenesApi
-        .upsertToken(displayScene.campaignId ?? campaignId, displayScene.id, {
-          id: token.id,
-          name: token.name,
-          x: token.x,
-          y: token.y,
-          locked: !token.locked,
-        })
-        .catch(() => undefined);
-    },
-    [displayScene, campaignId],
+    [entities],
   );
 
   /* -- fog + grid ------------------------------------------------------------- */
 
   const toggleFog = useCallback(
     (enabled: boolean) => {
-      if (!displayScene) return;
-      socket.updateFog(displayScene.id, enabled, displayScene.fog.defaultHidden !== false);
+      const scene = displayScene;
+      if (!scene) return;
+      const prev = scene.fog;
+      socket.updateFog(scene.id, enabled, prev.defaultHidden !== false);
+      pushUndoCommand({
+        kind: 'fog',
+        sceneId: scene.id,
+        prev,
+        next: { ...prev, enabled },
+      });
     },
-    [displayScene, socket],
+    [displayScene, socket, pushUndoCommand],
   );
 
+  const revealAllFog = useCallback(() => {
+    const scene = displayScene;
+    if (!scene) return;
+    const prev = scene.fog;
+    const next: FogState = {
+      enabled: true,
+      defaultHidden: false,
+      operations: [],
+    };
+    socket.updateFog(scene.id, true, false, []);
+    pushUndoCommand({ kind: 'fog', sceneId: scene.id, prev, next });
+  }, [displayScene, socket, pushUndoCommand]);
+
   const resetFog = useCallback(() => {
-    if (!displayScene) return;
-    socket.updateFog(displayScene.id, true, true, []);
-  }, [displayScene, socket]);
+    const scene = displayScene;
+    if (!scene) return;
+    const prev = scene.fog;
+    const next: FogState = {
+      enabled: true,
+      defaultHidden: true,
+      operations: [],
+    };
+    socket.updateFog(scene.id, true, true, []);
+    pushUndoCommand({ kind: 'fog', sceneId: scene.id, prev, next });
+  }, [displayScene, socket, pushUndoCommand]);
+
+  const handleFogOperation = useCallback(
+    (operation: FogOperation) => {
+      const scene = displayScene;
+      if (!scene) return;
+      const prev = scene.fog;
+      socket.sendFogOp(scene.id, operation);
+      pushUndoCommand({
+        kind: 'fog',
+        sceneId: scene.id,
+        prev,
+        next: { ...prev, operations: [...prev.operations, operation] },
+      });
+    },
+    [displayScene, socket, pushUndoCommand],
+  );
 
   const updateGrid = useCallback(
     (grid: SceneDetailDTO['grid']) => {
@@ -334,6 +618,223 @@ export function CampaignWorkspace({
     const view = viewportRef.current;
     socket.syncDisplayViewport(displayScene.id, view.x, view.y, view.scale);
   }, [displayScene, socket]);
+
+  /* -- undo/redo application -------------------------------------------------- */
+
+  const applyCommand = useCallback(
+    (command: UndoableCommand, direction: 'undo' | 'redo') => {
+      const undoing = direction === 'undo';
+      switch (command.kind) {
+        case 'fog': {
+          const fog = undoing ? command.prev : command.next;
+          socket.updateFog(command.sceneId, fog.enabled, fog.defaultHidden, fog.operations);
+          return;
+        }
+        case 'token:move':
+          socket.moveToken(
+            command.sceneId,
+            command.tokenId,
+            undoing ? command.prev.x : command.next.x,
+            undoing ? command.prev.y : command.next.y,
+          );
+          return;
+        case 'token:create':
+          if (undoing) socket.deleteToken(command.sceneId, command.token.id);
+          else socket.upsertToken(command.sceneId, command.token);
+          return;
+        case 'token:delete':
+          if (undoing) {
+            socket.upsertToken(command.sceneId, tokenToUpsertInput(command.token));
+          } else {
+            socket.deleteToken(command.sceneId, command.token.id);
+          }
+          return;
+        case 'drawing:add':
+          if (undoing) socket.deleteDrawing(command.sceneId, command.drawing.id);
+          else socket.addDrawing(command.sceneId, command.drawing);
+          return;
+        case 'drawing:delete':
+          if (undoing) {
+            socket.addDrawing(command.sceneId, drawingToCreateInput(command.drawing));
+          } else {
+            socket.deleteDrawing(command.sceneId, command.drawing.id);
+          }
+          return;
+        case 'pin:create':
+          if (undoing) socket.deletePin(command.sceneId, command.pin.id);
+          else socket.upsertPin(command.sceneId, command.pin);
+          return;
+        case 'pin:delete':
+          if (undoing) socket.upsertPin(command.sceneId, pinToUpsertInput(command.pin));
+          else socket.deletePin(command.sceneId, command.pin.id);
+          return;
+      }
+    },
+    [socket],
+  );
+
+  const handleUndo = useCallback(() => {
+    const command = undoCommand();
+    if (command) applyCommand(command, 'undo');
+  }, [undoCommand, applyCommand]);
+
+  const handleRedo = useCallback(() => {
+    const command = redoCommand();
+    if (command) applyCommand(command, 'redo');
+  }, [redoCommand, applyCommand]);
+
+  const handleMoveToken = useCallback(
+    (tokenId: string, x: number, y: number) => {
+      const scene = displayScene;
+      if (!scene) return;
+      const before = scene.tokens.find((token) => token.id === tokenId);
+      if (!before || (before.x === x && before.y === y)) return;
+      socket.moveToken(scene.id, tokenId, x, y);
+      pushUndoCommand({
+        kind: 'token:move',
+        sceneId: scene.id,
+        tokenId,
+        prev: { x: before.x, y: before.y },
+        next: { x, y },
+      });
+    },
+    [displayScene, socket, pushUndoCommand],
+  );
+
+  const handleAddDrawing = useCallback(
+    (drawing: CreateDrawingInput) => {
+      const scene = displayScene;
+      if (!scene) return;
+      const withId: CreateDrawingInput & { id: string } = {
+        ...drawing,
+        id: drawing.id ?? newClientId(),
+      };
+      socket.addDrawing(scene.id, withId);
+      pushUndoCommand({ kind: 'drawing:add', sceneId: scene.id, drawing: withId });
+    },
+    [displayScene, socket, pushUndoCommand],
+  );
+
+  const handleDeleteDrawing = useCallback(
+    (drawingId: string) => {
+      const scene = displayScene;
+      if (!scene) return;
+      const drawing = scene.drawings.find((item) => item.id === drawingId);
+      if (!drawing) return;
+      socket.deleteDrawing(scene.id, drawingId);
+      pushUndoCommand({ kind: 'drawing:delete', sceneId: scene.id, drawing });
+    },
+    [displayScene, socket, pushUndoCommand],
+  );
+
+  /* -- selected token -------------------------------------------------------- */
+
+  const selectedToken: TokenDTO | null =
+    displayScene?.tokens.find((token) => token.id === selectedTokenId) ?? null;
+
+  const deleteSelectedToken = useCallback(() => {
+    if (!isGm || !selectedToken) return;
+    deleteToken(selectedToken);
+  }, [isGm, selectedToken, deleteToken]);
+
+  /* -- keyboard shortcuts ------------------------------------------------------ */
+
+  const anyModalOpen =
+    settingsOpen ||
+    templatesOpen ||
+    aiSettingsOpen ||
+    tutorialOpen ||
+    sheet !== null ||
+    visibility !== null;
+
+  useEffect(() => {
+    if (anyModalOpen) return;
+
+    const isTypingTarget = (target: EventTarget | null): boolean =>
+      target instanceof HTMLElement &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable);
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (isTypingTarget(event.target)) return;
+      const mod = event.ctrlKey || event.metaKey;
+
+      if (mod) {
+        const lower = event.key.toLowerCase();
+        if (lower === 'z') {
+          event.preventDefault();
+          if (event.shiftKey) handleRedo();
+          else handleUndo();
+        } else if (lower === 'y') {
+          event.preventDefault();
+          handleRedo();
+        }
+        // Any other chord (Ctrl+C, Ctrl+F, …) stays with the browser.
+        return;
+      }
+
+      switch (event.key) {
+        case 'v':
+        case 'V':
+          event.preventDefault();
+          selectTool('select');
+          return;
+        case 'h':
+        case 'H':
+          event.preventDefault();
+          selectTool('pan');
+          return;
+        case 'm':
+        case 'M':
+          event.preventDefault();
+          selectTool('measure');
+          return;
+        case 'f':
+        case 'F':
+          event.preventDefault();
+          setFitViewSignal((signal) => signal + 1);
+          return;
+        case 'Delete':
+        case 'Backspace':
+          event.preventDefault();
+          deleteSelectedToken();
+          return;
+        case 'Escape':
+          event.preventDefault();
+          setPinDraft(null);
+          setSelectedTokenId(null);
+          selectTool('select');
+          return;
+        case '?':
+          setTutorialOpen(true);
+          return;
+        default:
+          return;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    anyModalOpen,
+    deleteSelectedToken,
+    handleRedo,
+    handleUndo,
+    selectTool,
+  ]);
+
+  /* -- AI panel plumbing -------------------------------------------------------- */
+
+  const handleAiEntityCreated = useCallback((entity: EntityDTO) => {
+    // Surface the AI-created entity immediately; the server's entity:updated
+    // broadcast refreshes the authoritative roster for every connected client.
+    setEntityUpserts((current) => [
+      ...current.filter((item) => item.id !== entity.id),
+      entity,
+    ]);
+  }, []);
 
   /* -- header ------------------------------------------------------------------ */
 
@@ -350,6 +851,28 @@ export function CampaignWorkspace({
     setTemplatesOpen(true);
   }, []);
 
+  const inviteCode = campaign?.inviteCode ?? null;
+  const displayToken = campaign?.displayToken ?? null;
+  const displayUrl =
+    campaign && displayToken
+      ? `${window.location.origin}/display/${campaign.id}?token=${encodeURIComponent(displayToken)}`
+      : '';
+
+  const copyInviteCode = useCallback(async () => {
+    if (!inviteCode) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteCode);
+      } else {
+        legacyCopyText(inviteCode);
+      }
+      setInviteCopied(true);
+      window.setTimeout(() => setInviteCopied(false), 1600);
+    } catch {
+      // Clipboard blocked: the code stays readable in campaign settings.
+    }
+  }, [inviteCode]);
+
   return (
     <LayoutShell
       campaignTitle={campaign?.name ?? 'Loading campaign…'}
@@ -358,8 +881,55 @@ export function CampaignWorkspace({
       user={user}
       onOpenLobby={onBackToLobby}
       onLogout={handleLogout}
+      onOpenTutorial={() => setTutorialOpen(true)}
       actions={
         <>
+          <DiceRollerPopover />
+          {isGm && inviteCode ? (
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+              title="Copy invite code"
+              aria-label="Copy invite code"
+              onClick={() => void copyInviteCode()}
+            >
+              {inviteCopied ? (
+                <Check size={13} className="text-success" aria-hidden="true" />
+              ) : (
+                <Copy size={13} aria-hidden="true" />
+              )}
+              <span className="hidden md:inline">
+                {inviteCopied ? 'Copied' : 'Invite'}
+              </span>
+            </button>
+          ) : null}
+          {isGm && campaign ? (
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+              title="Open table display in a new tab"
+              aria-label="Open table display"
+              disabled={!displayToken}
+              onClick={() => {
+                if (displayUrl) {
+                  window.open(displayUrl, '_blank', 'noopener,noreferrer');
+                }
+              }}
+            >
+              <MonitorPlay size={13} aria-hidden="true" />
+              <span className="hidden md:inline">Display</span>
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+            title="AI provider settings (BYOK)"
+            aria-label="AI settings"
+            onClick={() => setAiSettingsOpen(true)}
+          >
+            <Sparkles size={13} aria-hidden="true" />
+            <span className="hidden md:inline">AI</span>
+          </button>
           {campaign ? (
             <button
               type="button"
@@ -398,48 +968,80 @@ export function CampaignWorkspace({
     >
       <div className="flex h-[calc(100vh-44px)] min-h-0 text-ink">
         {/* -- Left sidebar: scenes + initiative --------------------------- */}
-        <aside
-          className="flex min-h-0 shrink-0 flex-col gap-2 border-r border-line bg-canvas p-2"
-          style={{ width: 272 }}
-        >
-          <div className="min-h-0 flex-[3]">
-            <SceneTreePanel
-              campaignId={campaignId}
-              scenes={scenes}
-              activeSceneId={activeSceneId}
-              selectedSceneId={displayScene?.id ?? null}
-              isGm={isGm}
-              onSelectScene={(scene) => openScene(scene.id)}
-              onActivateScene={(sceneId) => socket.activateScene(sceneId, true, true)}
-              onDeleteScene={(sceneId) => {
-                void scenesApi.delete(campaignId, sceneId).catch(() => undefined);
-              }}
-              onOpenVisibility={(scene) =>
-                setVisibility({
-                  targetType: 'scene',
-                  targetId: scene.id,
-                  targetLabel: scene.name,
-                })
-              }
-              onCreateScene={(input: CreateSceneInput) =>
-                scenesApi.create(campaignId, {
-                  grid: DEFAULT_GRID,
-                  ...input,
-                })
-              }
-            />
+        {leftSidebarOpen ? (
+          <aside
+            className="flex min-h-0 shrink-0 flex-col gap-2 border-r border-line bg-canvas p-2"
+            style={{ width: 272 }}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span className="tactical-label">Scenes // Initiative</span>
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                title="Collapse left sidebar"
+                aria-label="Collapse left sidebar"
+                onClick={() => setLeftSidebarOpen(false)}
+              >
+                <PanelLeftClose size={13} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-[3]">
+              <SceneTreePanel
+                campaignId={campaignId}
+                scenes={scenes}
+                activeSceneId={activeSceneId}
+                selectedSceneId={displayScene?.id ?? null}
+                isGm={isGm}
+                onSelectScene={(scene) => openScene(scene.id)}
+                onActivateScene={(sceneId) => socket.activateScene(sceneId, true, true)}
+                onDeleteScene={(sceneId) => {
+                  void scenesApi.delete(campaignId, sceneId).catch(() => undefined);
+                }}
+                onOpenVisibility={(scene) =>
+                  setVisibility({
+                    targetType: 'scene',
+                    targetId: scene.id,
+                    targetLabel: scene.name,
+                  })
+                }
+                onCreateScene={(input: CreateSceneInput) =>
+                  scenesApi.create(campaignId, {
+                    grid: DEFAULT_GRID,
+                    ...input,
+                  })
+                }
+              />
+            </div>
+            <div className="min-h-0 flex-[2]">
+              <TurnTrackerPanel
+                tracker={tracker}
+                entities={entities}
+                isGm={isGm}
+                onChange={(next) => {
+                  if (isGm) socket.updateTurnTracker(next);
+                }}
+              />
+            </div>
+          </aside>
+        ) : (
+          <div className="flex min-h-0 w-9 shrink-0 flex-col items-center gap-2 border-r border-line bg-canvas py-2">
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+              title="Expand left sidebar"
+              aria-label="Expand left sidebar"
+              onClick={() => setLeftSidebarOpen(true)}
+            >
+              <PanelLeftOpen size={13} aria-hidden="true" />
+            </button>
+            <span
+              className="font-mono text-[9px] tracking-[0.16em] text-ink-faint uppercase"
+              style={{ writingMode: 'vertical-rl' }}
+            >
+              Scenes
+            </span>
           </div>
-          <div className="min-h-0 flex-[2]">
-            <TurnTrackerPanel
-              tracker={tracker}
-              entities={serverEntities}
-              isGm={isGm}
-              onChange={(next) => {
-                if (isGm) socket.updateTurnTracker(next);
-              }}
-            />
-          </div>
-        </aside>
+        )}
 
         {/* -- Center viewport: toolbar + Konva stage ---------------------- */}
         <section className="flex min-w-0 flex-1 flex-col gap-2 p-2">
@@ -455,10 +1057,7 @@ export function CampaignWorkspace({
             isGm={isGm}
             canDraw={campaign?.settings.allowPlayerDrawing === true}
             tool={tool}
-            onToolChange={(next) => {
-              setTool(next);
-              if (next !== 'pin') setPinDraft(null);
-            }}
+            onToolChange={selectTool}
             scene={displayScene}
             activeSceneId={activeSceneId}
             drawColor={drawColor}
@@ -469,11 +1068,25 @@ export function CampaignWorkspace({
             onFogBrushRadiusChange={setFogBrushRadius}
             fogEnabled={displayScene?.fog.enabled ?? false}
             onFogToggle={toggleFog}
+            onFogRevealAll={revealAllFog}
             onFogResetHidden={resetFog}
             onGridChange={updateGrid}
             onFitView={() => setFitViewSignal((signal) => signal + 1)}
             onSyncDisplayViewport={syncDisplayViewport}
             onActivateScene={(sceneId) => socket.activateScene(sceneId, true, true)}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            activeFogPoly={activeFogPoly}
+            onFinishPolygon={() => setFinishFogPolySignal((signal) => signal + 1)}
+            onCancelPolygon={() => setCancelFogPolySignal((signal) => signal + 1)}
+            measureUnitsPerCell={measureUnitsPerCell}
+            measureUnitLabel={measureUnitLabel}
+            onMeasureConfigChange={(unitsPerCell, unitLabel) => {
+              setMeasureUnitsPerCell(unitsPerCell);
+              setMeasureUnitLabel(unitLabel);
+            }}
           />
 
           <div
@@ -490,23 +1103,22 @@ export function CampaignWorkspace({
               fogBrushRadius={fogBrushRadius}
               selectedTokenId={selectedTokenId}
               fitViewSignal={fitViewSignal}
+              measureUnitLabel={measureUnitLabel}
+              measureUnitsPerCell={measureUnitsPerCell}
+              finishFogPolySignal={finishFogPolySignal}
+              cancelFogPolySignal={cancelFogPolySignal}
+              onFogPolyStateChange={setActiveFogPoly}
               onViewportChange={(view) => {
                 viewportRef.current = view;
               }}
               onSelectToken={(token) => setSelectedTokenId(token?.id ?? null)}
-              onMoveToken={(tokenId, x, y) => {
-                if (displayScene) socket.moveToken(displayScene.id, tokenId, x, y);
-              }}
-              onAddDrawing={(drawing) => {
-                if (displayScene) socket.addDrawing(displayScene.id, drawing);
-              }}
-              onDeleteDrawing={(drawingId) => {
-                if (displayScene) socket.deleteDrawing(displayScene.id, drawingId);
-              }}
+              onMoveToken={handleMoveToken}
+              onDropEntity={isGm ? handleDropEntity : undefined}
+              onDoubleClickToken={openTokenSheet}
+              onAddDrawing={handleAddDrawing}
+              onDeleteDrawing={handleDeleteDrawing}
               onPlacePin={openPinDraft}
-              onFogOperation={(operation) => {
-                if (displayScene) socket.sendFogOp(displayScene.id, operation);
-              }}
+              onFogOperation={handleFogOperation}
               onOpenPinScene={(pin) => {
                 if (pin.targetSceneId) openScene(pin.targetSceneId);
               }}
@@ -523,11 +1135,48 @@ export function CampaignWorkspace({
 
             {/* Selected-token quick actions (GM). */}
             {isGm && selectedToken && displayScene ? (
-              <div className="absolute top-2 left-2 z-30 flex items-center gap-1 border border-line bg-surface/95 px-2 py-1 shadow-xl">
+              <div
+                data-testid="token-quick-bar"
+                className="absolute top-2 left-2 z-30 flex flex-wrap items-center gap-1 border border-line bg-surface/95 px-2 py-1 shadow-xl"
+              >
                 <MapPin size={11} className="text-gm" aria-hidden="true" />
                 <span className="max-w-[160px] truncate text-[11px] font-medium text-ink">
                   {selectedToken.name}
                 </span>
+                <span
+                  className="flex items-center gap-0.5 border-l border-line pl-1"
+                  aria-label="Token scale"
+                >
+                  {TOKEN_SCALES.map((scale) => (
+                    <button
+                      key={scale}
+                      type="button"
+                      className={`tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 text-[10px] ${
+                        selectedToken.sizeCells === scale ? 'text-gm' : ''
+                      }`}
+                      title={`Scale ${scale}x`}
+                      aria-label={`Scale ${scale}x`}
+                      aria-pressed={selectedToken.sizeCells === scale}
+                      onClick={() => patchToken(selectedToken, { sizeCells: scale })}
+                    >
+                      {scale}×
+                    </button>
+                  ))}
+                </span>
+                <button
+                  type="button"
+                  className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+                  title="Rotate +45°"
+                  aria-label="Rotate 45 degrees"
+                  onClick={() =>
+                    patchToken(selectedToken, {
+                      rotation: (selectedToken.rotation + 45) % 360,
+                    })
+                  }
+                >
+                  <RotateCw size={11} aria-hidden="true" />
+                  +45°
+                </button>
                 <button
                   type="button"
                   className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
@@ -547,6 +1196,7 @@ export function CampaignWorkspace({
                   type="button"
                   className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
                   title={selectedToken.locked ? 'Unlock token' : 'Lock token'}
+                  aria-label="Toggle token lock"
                   onClick={() => toggleTokenLock(selectedToken)}
                 >
                   {selectedToken.locked ? (
@@ -555,14 +1205,24 @@ export function CampaignWorkspace({
                     <Lock size={11} aria-hidden="true" />
                   )}
                 </button>
+                {selectedToken.entityId ? (
+                  <button
+                    type="button"
+                    className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+                    title="Open entity sheet"
+                    aria-label="Open entity sheet"
+                    onClick={() => openTokenSheet(selectedToken)}
+                  >
+                    <FileText size={11} aria-hidden="true" />
+                    Sheet
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-danger"
                   title="Remove token"
-                  onClick={() => {
-                    socket.deleteToken(displayScene.id, selectedToken.id);
-                    setSelectedTokenId(null);
-                  }}
+                  aria-label="Delete token"
+                  onClick={() => deleteToken(selectedToken)}
                 >
                   <Trash2 size={11} aria-hidden="true" />
                 </button>
@@ -570,6 +1230,7 @@ export function CampaignWorkspace({
                   type="button"
                   className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
                   title="Deselect token"
+                  aria-label="Deselect token"
                   onClick={() => setSelectedTokenId(null)}
                 >
                   <X size={11} aria-hidden="true" />
@@ -689,7 +1350,7 @@ export function CampaignWorkspace({
                       }
                     >
                       <option value="">— pick an entity —</option>
-                      {serverEntities.map((entity) => (
+                      {entities.map((entity) => (
                         <option key={entity.id} value={entity.id}>
                           {entity.name}
                         </option>
@@ -743,29 +1404,110 @@ export function CampaignWorkspace({
           </div>
         </section>
 
-        {/* -- Right sidebar: entity roster --------------------------------- */}
-        <aside
-          className="flex min-h-0 shrink-0 flex-col border-l border-line bg-canvas p-2"
-          style={{ width: 320 }}
-        >
-          <EntityListPanel
-            entities={serverEntities}
-            templates={templates}
-            isGm={isGm}
-            currentUserId={user?.id ?? ''}
-            onSelectEntity={(entity) => setSheet({ entity })}
-            onCreateEntity={() => setSheet({ entity: null })}
-            onOpenTemplates={() => openTemplates(null)}
-            onSpawnToken={isGm ? spawnTokenForEntity : undefined}
-            onOpenVisibility={(entity) =>
-              setVisibility({
-                targetType: 'entity',
-                targetId: entity.id,
-                targetLabel: entity.name,
-              })
-            }
-          />
-        </aside>
+        {/* -- Right sidebar: entity roster / AI Co-GM ---------------------- */}
+        {rightSidebarOpen ? (
+          <aside
+            className="flex min-h-0 shrink-0 flex-col gap-2 border-l border-line bg-canvas p-2"
+            style={{ width: 320 }}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <div
+                role="tablist"
+                aria-label="Inspector panels"
+                className="flex border border-line bg-surface"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'entities'}
+                  title="Entity roster"
+                  className={`px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.1em] uppercase ${
+                    rightTab === 'entities'
+                      ? 'bg-player-soft text-player'
+                      : 'text-ink-dim hover:text-ink'
+                  }`}
+                  onClick={() => setRightTab('entities')}
+                >
+                  <Layers size={10} className="mr-1 inline" aria-hidden="true" />
+                  Entities
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'ai'}
+                  title="AI Co-GM assistant"
+                  className={`px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.1em] uppercase ${
+                    rightTab === 'ai'
+                      ? 'bg-gm-soft text-gm'
+                      : 'text-ink-dim hover:text-ink'
+                  }`}
+                  onClick={() => setRightTab('ai')}
+                >
+                  <Sparkles size={10} className="mr-1 inline" aria-hidden="true" />
+                  AI Co-GM
+                </button>
+              </div>
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                title="Collapse right sidebar"
+                aria-label="Collapse right sidebar"
+                onClick={() => setRightSidebarOpen(false)}
+              >
+                <PanelRightClose size={13} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1">
+              {rightTab === 'entities' ? (
+                <EntityListPanel
+                  entities={entities}
+                  templates={templates}
+                  isGm={isGm}
+                  currentUserId={user?.id ?? ''}
+                  onSelectEntity={(entity) => setSheet({ entity })}
+                  onCreateEntity={() => setSheet({ entity: null })}
+                  onOpenTemplates={() => openTemplates(null)}
+                  onSpawnToken={isGm ? spawnTokenForEntity : undefined}
+                  onOpenVisibility={(entity) =>
+                    setVisibility({
+                      targetType: 'entity',
+                      targetId: entity.id,
+                      targetLabel: entity.name,
+                    })
+                  }
+                />
+              ) : (
+                <AiAssistantPanel
+                  campaignId={campaignId}
+                  templates={templates}
+                  isGm={isGm}
+                  configVersion={aiConfigVersion}
+                  onOpenSettings={() => setAiSettingsOpen(true)}
+                  onEntityCreated={handleAiEntityCreated}
+                />
+              )}
+            </div>
+          </aside>
+        ) : (
+          <div className="flex min-h-0 w-9 shrink-0 flex-col items-center gap-2 border-l border-line bg-canvas py-2">
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+              title="Expand right sidebar"
+              aria-label="Expand right sidebar"
+              onClick={() => setRightSidebarOpen(true)}
+            >
+              <PanelRightOpen size={13} aria-hidden="true" />
+            </button>
+            <span
+              className="font-mono text-[9px] tracking-[0.16em] text-ink-faint uppercase"
+              style={{ writingMode: 'vertical-rl' }}
+            >
+              Roster
+            </span>
+          </div>
+        )}
       </div>
 
       {/* -- Modals ---------------------------------------------------------- */}
@@ -826,8 +1568,23 @@ export function CampaignWorkspace({
           isGm={isGm}
           onClose={() => setSettingsOpen(false)}
           onUpdated={() => undefined}
+          onOpenAiSettings={() => setAiSettingsOpen(true)}
         />
       ) : null}
+
+      {aiSettingsOpen ? (
+        <AiSettingsModal
+          isOpen
+          onClose={() => setAiSettingsOpen(false)}
+          onSaved={() => setAiConfigVersion((version) => version + 1)}
+        />
+      ) : null}
+
+      <TutorialModal
+        isOpen={tutorialOpen}
+        defaultRole={isGm ? 'gm' : 'player'}
+        onClose={() => setTutorialOpen(false)}
+      />
     </LayoutShell>
   );
 }

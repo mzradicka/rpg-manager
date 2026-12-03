@@ -6,7 +6,10 @@
     "docker",
     "ttrpg",
     "gm-guide",
-    "table-display"
+    "table-display",
+    "ai-assistant",
+    "shortcuts",
+    "tutorial"
   ],
   "summary": "Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.",
   "sections": [
@@ -242,7 +245,22 @@
           ]
         }
       ]
+    },
+    {
+      "heading": "AI Co-GM, Undo/Redo & Quality-of-Life Shortcuts",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "**Drag & Drop Characters**: Drag any character/NPC directly from the right **Entities** panel onto the map canvas to spawn a grid-snapped token, or drag tokens across the map and double-click any token to open its sheet.",
+            "**Fog of War Shapes**: In the **Fog** popover, use **Brush**, **Rectangle**, **Circle**, or **Polygon** (click vertices, double-click / `Enter` / click first point to close, `Escape` to cancel), plus **Reveal All** and **Hide All**.",
+            "**Undo/Redo & Shortcuts**: `Ctrl+Z` / `Ctrl+Y` (`Cmd+Z` / `Cmd+Shift+Z`) undo/redo map edits; `V` Select, `H` Pan, `M` Measure Ruler, `F` Fit View, `Delete` remove selected token, `?` reopen the **Welcome Tutorial**.",
+            "**Quick Dice & Token Bar**: Use the top-bar **Dice** roller (`2d6+4`, `d20`, etc.) and the floating token quick bar (`0.5x–3x` scale, `+45°` rotate, lock, visibility).",
+            "**BYOK AI Co-GM**: Open **AI Settings** (top bar or Campaign Settings) to connect OpenAI, OpenRouter, Google Gemini, or local Ollama, then chat in the **AI Co-GM** sidebar tab and create suggested NPCs/items in one click."
+          ]
+        }
+      ]
     }
   ],
-  "date": "2026-12-03"
+  "date": "2026-12-03 (updated 2026-12-04)"
 }

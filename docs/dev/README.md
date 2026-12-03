@@ -1,7 +1,7 @@
 # rpg-manager — Developer & Architecture Wiki
 
-- **Date:** 2026-12-03
-- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker
+- **Date:** 2026-12-03 (updated 2026-12-04)
+- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo
 
 Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.
 
@@ -20,6 +20,7 @@ Authoritative architecture, schema, WebSocket protocol, Konva rendering, and bui
 6. **WebSocket Event Protocol (`/ws`)**
 7. **Konva Canvas & Map Engine Architecture**
 8. **Developer Tutorial: Adding a Custom Sheet Field Type**
+9. **BYOK AI Assistant & Undo/Redo Additions**
 
 ## 1. Technical Stack & Monorepo Layout
 
@@ -167,3 +168,16 @@ Because character sheets are schema-driven across `shared`, `server`, and `clien
 ```
 npm run typecheck && npm test
 ```
+
+
+## 9. BYOK AI Assistant & Undo/Redo Additions
+
+Added per-user OpenAI-compatible BYOK AI configuration (`ai_configs` SQLite table, 12 tables total) and client-side map mutation Undo/Redo (`client/src/hooks/useUndoRedo.ts`).
+
+| Endpoint / Module | Auth / Scope | Contract |
+| --- | --- | --- |
+| `GET /api/ai/config` | `requireAuth` | Returns masked `AiConfigDTO` (`apiKeyMasked`, `hasApiKey`, `configured`); raw `api_key` never leaves the server |
+| `PUT /api/ai/config` | `requireAuth` | Validates `http:`/`https:` `baseUrl`, `model`, preserves key on blank update, clears on `clearApiKey: true` |
+| `POST /api/ai/test` | `requireAuth` | Probes `GET /models` with `404`/`405` fallback to minimal `/chat/completions`; sanitizes errors |
+| `POST /api/campaigns/:id/ai/chat` | `requireCampaignMember` | Rejects client `'system'` roles; builds context strictly via `projectCampaignState` (strips `gmNotes` & hidden scenes for players) |
+| `useUndoRedo` (`client/src/hooks/useUndoRedo.ts`) | Client Workspace | Ref-backed stack (`maxEntries = 100`) reversing/replaying `fog`, `token:move/create/delete`, `drawing:add/delete`, and `pin:create/delete` via `Ctrl+Z` / `Ctrl+Y` |

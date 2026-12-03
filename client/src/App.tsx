@@ -3,10 +3,12 @@
  *
  * Routes:
  *  - `/display/:campaignId?token=...` -> `<TableDisplayPage />` rendered
- *    WITHOUT an `AuthProvider`, so a TV never needs a login session.
- *  - `/` -> `<AuthScreen />` while signed out, else `<LayoutShell>` + lobby.
+ *    WITHOUT an `AuthProvider` (and without the tutorial), so a TV never
+ *    needs a login session.
+ *  - `/` -> `<AuthScreen />` while signed out, else `<LayoutShell>` + lobby
+ *    with the first-run `TutorialModal`.
  *  - `/campaigns/:id` -> `<AuthScreen />` while signed out, else the
- *    three-pane `<CampaignWorkspace />`.
+ *    three-pane `<CampaignWorkspace />` (which wires its own tutorial).
  *
  * Deep links survive a hard refresh because the Fastify server SPA-fallback
  * serves `index.html` for every non-`/api` / non-`/ws` GET.
@@ -16,6 +18,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { CampaignLobby } from './components/CampaignLobby';
 import { LayoutShell } from './components/LayoutShell';
+import { TutorialModal, hasSeenTutorial } from './components/TutorialModal';
+import type { UserDTO } from '@rpg-manager/shared';
 import { CampaignWorkspace } from './pages/CampaignWorkspace';
 import { TableDisplayPage } from './pages/TableDisplayPage';
 import { AuthProvider, useAuth } from './state/auth';
@@ -104,14 +108,47 @@ function AuthenticatedApp({
     );
   }
 
+  return <LobbyView user={user} onLogout={handleLogout} navigate={navigate} />;
+}
+
+/**
+ * Authenticated campaign lobby.
+ *
+ * The first-run field manual auto-opens until the user dismisses it (tracked
+ * through `hasSeenTutorial()` in local storage) and can be reopened at any
+ * time from the utility bar's `onOpenTutorial` trigger. This subtree only
+ * ever mounts for signed-in users — the table display route returns long
+ * before the `AuthProvider` (and therefore this component) is reached.
+ */
+function LobbyView({
+  user,
+  onLogout,
+  navigate,
+}: {
+  user: UserDTO;
+  onLogout: () => void;
+  navigate(next: string): void;
+}) {
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+
+  useEffect(() => {
+    if (!hasSeenTutorial()) setTutorialOpen(true);
+  }, []);
+
   return (
     <LayoutShell
       user={user}
       onOpenLobby={() => navigate('/')}
-      onLogout={handleLogout}
+      onLogout={onLogout}
+      onOpenTutorial={() => setTutorialOpen(true)}
     >
       <CampaignLobby
         onOpenCampaign={(campaign) => navigate(`/campaigns/${campaign.id}`)}
+      />
+      <TutorialModal
+        isOpen={tutorialOpen}
+        defaultRole={user.role === 'player' ? 'player' : 'gm'}
+        onClose={() => setTutorialOpen(false)}
       />
     </LayoutShell>
   );
