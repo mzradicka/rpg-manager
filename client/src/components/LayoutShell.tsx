@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import {
   ChevronRight,
   FolderOpen,
+  HelpCircle,
   LogOut,
   Shield,
   User,
@@ -30,6 +31,7 @@ export interface LayoutShellProps {
   user?: UserDTO | null;
   actions?: ReactNode;
   onOpenLobby?: () => void;
+  onOpenTutorial?: () => void;
   onLogout?: () => void;
 }
 
@@ -72,6 +74,7 @@ export function LayoutShell({
   user,
   actions,
   onOpenLobby,
+  onOpenTutorial,
   onLogout,
 }: LayoutShellProps) {
   const auth = useOptionalAuth();
@@ -166,6 +169,19 @@ export function LayoutShell({
 
         <div className="flex shrink-0 items-center gap-2">
           {actions}
+
+          {onOpenTutorial ? (
+            <button
+              type="button"
+              onClick={onOpenTutorial}
+              className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+              title="Open Tutorial (?)"
+              aria-label="Tutorial"
+            >
+              <HelpCircle size={13} aria-hidden="true" />
+              <span className="hidden lg:inline">Tutorial</span>
+            </button>
+          ) : null}
 
           <span
             className={`flex items-center gap-1.5 border border-line bg-canvas px-1.5 py-0.5 font-mono text-[9px] tracking-[0.1em] uppercase ${status.text}`}

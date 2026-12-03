@@ -3,10 +3,11 @@
  * visibility pills and GM quick actions (spec Section 4 entities routes).
  */
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type DragEvent } from 'react';
 import {
   Boxes,
   Eye,
+  GripVertical,
   Layers,
   MapPin,
   Plus,
@@ -115,6 +116,25 @@ export function EntityListPanel({
     return map;
   }, [entities]);
 
+  /**
+   * GM-only HTML5 drag source. The map stage listens for this MIME payload and
+   * converts the drop point into a snapped token (spec Section 2.4).
+   */
+  function handleEntityDragStart(event: DragEvent<HTMLLIElement>, entity: EntityDTO) {
+    if (!isGm) {
+      event.preventDefault();
+      return;
+    }
+    const payload = {
+      entityId: entity.id,
+      name: entity.name,
+      portraitAssetId: entity.portraitAssetId,
+      ownerUserId: entity.ownerUserId,
+    };
+    event.dataTransfer.setData('application/x-rpg-entity', JSON.stringify(payload));
+    event.dataTransfer.effectAllowed = 'copy';
+  }
+
   return (
     <section
       className="tactical-panel flex h-full min-h-0 flex-col"
@@ -212,11 +232,32 @@ export function EntityListPanel({
             <div className="font-mono text-[11px] tracking-wide text-ink-dim uppercase">
               {entities.length === 0 ? 'No entities yet' : 'No match in roster'}
             </div>
-            <p className="mt-1 text-[11px] text-ink-faint">
-              {isGm
-                ? 'Create an entity or manage templates to define sheet layouts.'
-                : 'Ask your GM to share entities with the table.'}
-            </p>
+            {isGm ? (
+              <>
+                <p className="mt-1 text-[11px] text-ink-faint">
+                  {entities.length === 0
+                    ? 'Build the roster from a template, then deploy characters to the map.'
+                    : 'Try a different search or category filter.'}
+                </p>
+                <p className="mt-1 text-[11px] text-gm/80">
+                  Drag onto the map or click Place Token.
+                </p>
+                {entities.length === 0 ? (
+                  <button
+                    type="button"
+                    className="tactical-btn tactical-btn-gm mt-3 min-h-0 px-2.5 py-1"
+                    onClick={onCreateEntity}
+                  >
+                    <Plus size={12} aria-hidden="true" />
+                    Create Entity
+                  </button>
+                ) : null}
+              </>
+            ) : (
+              <p className="mt-1 text-[11px] text-ink-faint">
+                Ask your GM to share entities with the table.
+              </p>
+            )}
           </li>
         ) : (
           rows.map((entity) => {
@@ -227,8 +268,19 @@ export function EntityListPanel({
               <li
                 key={entity.id}
                 data-entity-id={entity.id}
-                className="flex items-center gap-1.5 border-b border-line/60 px-1.5 py-1 last:border-b-0 hover:bg-panel-raised/60"
+                draggable={isGm}
+                onDragStart={(event) => handleEntityDragStart(event, entity)}
+                className={`flex items-center gap-1.5 border-b border-line/60 px-1.5 py-1 last:border-b-0 hover:bg-panel-raised/60 ${
+                  isGm ? 'cursor-grab active:cursor-grabbing' : ''
+                }`}
               >
+                {isGm ? (
+                  <GripVertical
+                    size={11}
+                    className="shrink-0 text-ink-faint/70"
+                    aria-hidden="true"
+                  />
+                ) : null}
                 <button
                   type="button"
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
@@ -240,6 +292,7 @@ export function EntityListPanel({
                       <img
                         src={assetsApi.url(entity.portraitAssetId)}
                         alt=""
+                        draggable={false}
                         className="h-full w-full object-cover"
                       />
                     ) : (
