@@ -1,0 +1,257 @@
+@import "tailwindcss";
+
+/* --------------------------------------------------------------------------
+ * Tactical dark theme tokens (spec Section 1, invariant 5)
+ * Dense, high-contrast, zero SaaS gradients.
+ * ------------------------------------------------------------------------ */
+@theme {
+  --color-canvas: #0b0d11;
+  --color-surface: #12161d;
+  --color-panel: #1a2029;
+  --color-panel-raised: #202836;
+  --color-line: #262f3d;
+  --color-line-strong: #334052;
+  --color-ink: #e6edf6;
+  --color-ink-dim: #9aa7b8;
+  --color-ink-faint: #67758a;
+  --color-gm: #f59e0b;
+  --color-gm-soft: #3a2a0b;
+  --color-player: #38bdf8;
+  --color-player-soft: #0b2a3a;
+  --color-danger: #f87171;
+  --color-danger-soft: #351318;
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
+  --color-fog: #080a0e;
+
+  --font-sans:
+    "Inter", "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  --font-mono:
+    "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo,
+    Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bar-height: 44px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-color: var(--color-line);
+}
+
+::selection {
+  background: rgba(245, 158, 11, 0.32);
+  color: #fff7ed;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 1px solid var(--color-player);
+  outline-offset: 1px;
+}
+
+/* Thin, dark, square scrollbars. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #303b4c var(--color-canvas);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b3544;
+  border: 1px solid var(--color-canvas);
+  border-radius: 0;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #3b485a;
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--color-canvas);
+}
+
+@layer components {
+  .tactical-panel {
+    background: var(--color-panel);
+    border: 1px solid var(--color-line);
+    border-radius: 2px;
+  }
+
+  .tactical-panel-raised {
+    background: var(--color-panel-raised);
+    border: 1px solid var(--color-line);
+    border-radius: 2px;
+  }
+
+  .tactical-label {
+    color: var(--color-ink-faint);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+
+  .tactical-input {
+    width: 100%;
+    min-height: 32px;
+    padding: 6px 9px;
+    color: var(--color-ink);
+    background: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: 2px;
+    font-size: 13px;
+    transition:
+      border-color 120ms linear,
+      box-shadow 120ms linear;
+  }
+
+  .tactical-input::placeholder {
+    color: #56637a;
+  }
+
+  .tactical-input:hover {
+    border-color: var(--color-line-strong);
+  }
+
+  .tactical-input:focus {
+    outline: none;
+    border-color: var(--color-player);
+    box-shadow: 0 0 0 1px var(--color-player);
+  }
+
+  .tactical-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 5px 10px;
+    color: var(--color-ink);
+    background: var(--color-panel-raised);
+    border: 1px solid var(--color-line-strong);
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    transition:
+      background-color 120ms linear,
+      border-color 120ms linear;
+  }
+
+  .tactical-btn:hover:not(:disabled) {
+    background: #293344;
+    border-color: #46566d;
+  }
+
+  .tactical-btn:active:not(:disabled) {
+    background: #161c26;
+  }
+
+  .tactical-btn:disabled {
+    color: var(--color-ink-faint);
+    opacity: 0.6;
+  }
+
+  .tactical-btn-gm {
+    color: #1a1204;
+    background: var(--color-gm);
+    border-color: #d18a08;
+  }
+
+  .tactical-btn-gm:hover:not(:disabled) {
+    background: #fbbf24;
+    border-color: var(--color-gm);
+  }
+
+  .tactical-btn-player {
+    color: #04141d;
+    background: var(--color-player);
+    border-color: #0ea5e9;
+  }
+
+  .tactical-btn-player:hover:not(:disabled) {
+    background: #7dd3fc;
+    border-color: var(--color-player);
+  }
+
+  .tactical-btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--color-ink-dim);
+  }
+
+  .tactical-btn-ghost:hover:not(:disabled) {
+    background: var(--color-panel);
+    border-color: var(--color-line);
+    color: var(--color-ink);
+  }
+
+  .tactical-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border: 1px solid currentColor;
+    border-radius: 2px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 1.5;
+    text-transform: uppercase;
+  }
+
+  .tnum {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
