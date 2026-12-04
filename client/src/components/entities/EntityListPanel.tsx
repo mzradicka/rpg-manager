@@ -1,10 +1,13 @@
 /**
  * Entity roster panel: dense searchable list with template metadata,
+ * framed tactical icons (portrait asset -> built-in `_icon` preset ->
+ * category default + initials), an auto-detected resource mini-bar,
  * visibility pills and GM quick actions (spec Section 4 entities routes).
  */
 
 import { useMemo, useState, type DragEvent } from 'react';
 import {
+  BookOpen,
   Boxes,
   Eye,
   GripVertical,
@@ -22,6 +25,11 @@ import type {
   EntityTemplateDTO,
 } from '@rpg-manager/shared';
 import { assetsApi } from '../../api/client';
+import {
+  defaultIconForCategory,
+  getTokenIcon,
+  tokenIconDataUrl,
+} from '../../assets/tokenIcons';
 import { initialsOf, visibilityPill } from './EntitySheetModal';
 
 export interface EntityListPanelProps {
@@ -58,6 +66,93 @@ const CATEGORY_TONE: Record<EntityCategory, string> = {
   faction: 'text-warning',
   custom: 'text-ink-faint',
 };
+
+/** Left strip colour on each roster row, keyed by entity category. */
+const CATEGORY_STRIP: Record<EntityCategory, string> = {
+  character: 'border-l-player',
+  npc: 'border-l-gm',
+  item: 'border-l-success',
+  location: 'border-l-line-strong',
+  faction: 'border-l-warning',
+  custom: 'border-l-ink-faint',
+};
+
+/** Generic `{ current, max }` resource summary for the roster mini-bar. */
+export interface EntityResourceSummary {
+  label: string;
+  current: number;
+  max: number;
+  ratio: number;
+}
+
+/** Keys that read as a headline resource, in preference order. */
+const PREFERRED_RESOURCE_KEYS = [
+  'hp',
+  'health',
+  'hit_points',
+  'hitpoints',
+  'vitality',
+  'stamina',
+  'wounds',
+  'shield',
+] as const;
+
+const PREFERRED_RESOURCE_LABELS: Record<(typeof PREFERRED_RESOURCE_KEYS)[number], string> = {
+  hp: 'HP',
+  health: 'HP',
+  hit_points: 'HP',
+  hitpoints: 'HP',
+  vitality: 'VIT',
+  stamina: 'STA',
+  wounds: 'WDS',
+  shield: 'SHD',
+};
+
+function asResourcePair(value: unknown): { current: number; max: number } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const current = Number(raw.current);
+  const max = Number(raw.max);
+  if (!Number.isFinite(current) || !Number.isFinite(max) || max <= 0) return null;
+  return { current, max };
+}
+
+/**
+ * System-agnostic resource detection: prefer well-known keys, then fall back
+ * to the first `{ current, max }` object with finite numbers and `max > 0`.
+ */
+export function extractEntityResource(
+  data: Record<string, unknown>,
+): EntityResourceSummary | null {
+  if (!data || typeof data !== 'object') return null;
+
+  const summary = (
+    label: string,
+    pair: { current: number; max: number },
+  ): EntityResourceSummary => ({
+    label,
+    current: pair.current,
+    max: pair.max,
+    ratio: Math.max(0, Math.min(1, pair.current / pair.max)),
+  });
+
+  for (const key of PREFERRED_RESOURCE_KEYS) {
+    const pair = asResourcePair(data[key]);
+    if (pair) return summary(PREFERRED_RESOURCE_LABELS[key], pair);
+  }
+  for (const [key, value] of Object.entries(data)) {
+    if (key === '_icon') continue;
+    const pair = asResourcePair(value);
+    if (pair) return summary(key.toUpperCase(), pair);
+  }
+  return null;
+}
+
+function resourceFillClass(ratio: number): string {
+  if (ratio <= 0.25) return 'bg-danger';
+  if (ratio <= 0.6) return 'bg-warning';
+  return 'bg-player';
+}
 
 function categoryOrder(category: EntityCategory): number {
   return FILTERS.findIndex((filter) => filter.id === category);
@@ -118,19 +213,25 @@ export function EntityListPanel({
 
   /**
    * GM-only HTML5 drag source. The map stage listens for this MIME payload and
-   * converts the drop point into a snapped token (spec Section 2.4).
+   * converts the drop point into a snapped token (spec Section 2.4). The base
+   * payload stays at exactly the four keys the drop parser reads; the built-in
+   * icon id rides along only when `data._icon` names a real preset.
    */
   function handleEntityDragStart(event: DragEvent<HTMLLIElement>, entity: EntityDTO) {
     if (!isGm) {
       event.preventDefault();
       return;
     }
-    const payload = {
+    const payload: Record<string, unknown> = {
       entityId: entity.id,
       name: entity.name,
       portraitAssetId: entity.portraitAssetId,
       ownerUserId: entity.ownerUserId,
     };
+    const iconPreset = getTokenIcon(
+      typeof entity.data?._icon === 'string' ? entity.data._icon : null,
+    );
+    if (iconPreset) payload.icon = iconPreset.id;
     event.dataTransfer.setData('application/x-rpg-entity', JSON.stringify(payload));
     event.dataTransfer.effectAllowed = 'copy';
   }
@@ -264,13 +365,19 @@ export function EntityListPanel({
             const pill = visibilityPill(entity);
             const mine =
               entity.ownerUserId !== null && entity.ownerUserId === currentUserId;
+            const iconPreset = getTokenIcon(
+              typeof entity.data?._icon === 'string' ? entity.data._icon : null,
+            );
+            const resource = extractEntityResource(entity.data ?? {});
             return (
               <li
                 key={entity.id}
                 data-entity-id={entity.id}
                 draggable={isGm}
                 onDragStart={(event) => handleEntityDragStart(event, entity)}
-                className={`flex items-center gap-1.5 border-b border-line/60 px-1.5 py-1 last:border-b-0 hover:bg-panel-raised/60 ${
+                className={`flex items-center gap-1.5 border-b border-l-2 border-line/60 ${
+                  CATEGORY_STRIP[entity.category] ?? 'border-l-line'
+                } px-1.5 py-1 last:border-b-0 hover:bg-panel-raised/60 ${
                   isGm ? 'cursor-grab active:cursor-grabbing' : ''
                 }`}
               >
@@ -287,7 +394,7 @@ export function EntityListPanel({
                   onClick={() => onSelectEntity(entity)}
                   title={`Open ${entity.name}`}
                 >
-                  <span className="relative flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden border border-line-strong bg-surface">
+                  <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden border border-line-strong bg-surface">
                     {entity.portraitAssetId ? (
                       <img
                         src={assetsApi.url(entity.portraitAssetId)}
@@ -295,10 +402,27 @@ export function EntityListPanel({
                         draggable={false}
                         className="h-full w-full object-cover"
                       />
+                    ) : iconPreset ? (
+                      <img
+                        src={tokenIconDataUrl(iconPreset.id)}
+                        alt=""
+                        draggable={false}
+                        className="h-full w-full object-contain"
+                      />
                     ) : (
-                      <span className="font-mono text-[10px] font-bold text-ink-dim">
-                        {initialsOf(entity.name)}
-                      </span>
+                      <>
+                        <img
+                          src={tokenIconDataUrl(
+                            defaultIconForCategory(entity.category),
+                          )}
+                          alt=""
+                          draggable={false}
+                          className="h-full w-full object-contain opacity-45"
+                        />
+                        <span className="absolute font-mono text-[10px] font-bold text-ink">
+                          {initialsOf(entity.name)}
+                        </span>
+                      </>
                     )}
                   </span>
                   <span className="min-w-0 flex-1">
@@ -341,35 +465,72 @@ export function EntityListPanel({
                         </span>
                       ) : null}
                     </span>
+                    {resource ? (
+                      <span
+                        className="mt-0.5 flex items-center gap-1"
+                        title={`${resource.label}: ${resource.current}/${resource.max}`}
+                      >
+                        <span className="font-mono text-[8px] uppercase tracking-wider text-ink-faint">
+                          {resource.label}
+                        </span>
+                        <span
+                          role="progressbar"
+                          aria-label={`${resource.label} value`}
+                          aria-valuenow={Math.round(resource.ratio * 100)}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          className="h-1 w-14 shrink-0 overflow-hidden border border-line bg-surface"
+                        >
+                          <span
+                            className={`block h-full ${resourceFillClass(resource.ratio)}`}
+                            style={{ width: `${Math.round(resource.ratio * 100)}%` }}
+                          />
+                        </span>
+                        <span className="font-mono text-[8px] text-ink-dim tnum">
+                          {resource.current}/{resource.max}
+                        </span>
+                      </span>
+                    ) : null}
                   </span>
                 </button>
 
-                {isGm ? (
-                  <span className="flex shrink-0 items-center gap-0.5">
-                    {onSpawnToken ? (
-                      <button
-                        type="button"
-                        className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-                        title="Place token on active scene"
-                        aria-label={`Place ${entity.name} token`}
-                        onClick={() => onSpawnToken(entity)}
-                      >
-                        <MapPin size={11} aria-hidden="true" />
-                      </button>
-                    ) : null}
-                    {onOpenVisibility ? (
-                      <button
-                        type="button"
-                        className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-                        title={`Visibility: ${entity.name}`}
-                        aria-label={`Visibility for ${entity.name}`}
-                        onClick={() => onOpenVisibility(entity)}
-                      >
-                        <Eye size={11} aria-hidden="true" />
-                      </button>
-                    ) : null}
-                  </span>
-                ) : null}
+                <span className="flex shrink-0 items-center gap-0.5">
+                  <button
+                    type="button"
+                    className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                    title={`Open ${entity.name} sheet`}
+                    aria-label={`Open ${entity.name} sheet`}
+                    onClick={() => onSelectEntity(entity)}
+                  >
+                    <BookOpen size={11} aria-hidden="true" />
+                  </button>
+                  {isGm ? (
+                    <>
+                      {onSpawnToken ? (
+                        <button
+                          type="button"
+                          className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                          title="Place token on active scene"
+                          aria-label={`Place ${entity.name} token`}
+                          onClick={() => onSpawnToken(entity)}
+                        >
+                          <MapPin size={11} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                      {onOpenVisibility ? (
+                        <button
+                          type="button"
+                          className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                          title={`Visibility: ${entity.name}`}
+                          aria-label={`Visibility for ${entity.name}`}
+                          onClick={() => onOpenVisibility(entity)}
+                        >
+                          <Eye size={11} aria-hidden="true" />
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
+                </span>
               </li>
             );
           })

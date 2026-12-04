@@ -2,7 +2,8 @@
  * Tokens layer (spec Section 5, layer 5).
  *
  * Tokens size by `sizeCells * effectiveCellSize` (falling back to 50px on
- * gridless scenes), render as circular-clipped images or colour + initials,
+ * gridless scenes), render as circular-clipped images, tactical icon-pack
+ * emblems (when `meta.icon` names a built-in preset) or colour + initials,
  * and drag for the GM or owning players. `dragEnd` snaps through
  * `snapToGrid` from `@rpg-manager/shared` before reporting the move.
  *
@@ -13,6 +14,7 @@
  * applies to the inner avatar group — labels and GM badges stay upright.
  */
 
+import { useEffect, useState } from 'react';
 import type Konva from 'konva';
 import { Circle, Group, Image, Label, Layer, Rect, Tag, Text } from 'react-konva';
 import {
@@ -20,6 +22,7 @@ import {
   type GridConfig,
   type TokenDTO,
 } from '@rpg-manager/shared';
+import { getTokenIcon, tokenIconDataUrl } from '../../assets/tokenIcons';
 import { useAssetImage } from '../../hooks/useCampaignSocket';
 import type { MapTool } from './MapStage';
 
@@ -86,6 +89,41 @@ export function tokenInitials(name: string): string {
   return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
 }
 
+/**
+ * Load an inline data URL (e.g. a tactical icon-pack SVG) into an
+ * `HTMLImageElement` usable by Konva `<Image>`. Returns `null` while loading,
+ * when `dataUrl` is `null`, or when decoding fails. Uses only `window.Image`
+ * so the mocked `react-konva` primitives stay unchanged.
+ */
+export function useDataUrlImage(dataUrl: string | null): HTMLImageElement | null {
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+
+  useEffect(() => {
+    if (!dataUrl) {
+      setImage(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loader = new window.Image();
+    loader.onload = () => {
+      if (!cancelled) setImage(loader);
+    };
+    loader.onerror = () => {
+      if (!cancelled) setImage(null);
+    };
+    loader.src = dataUrl;
+
+    return () => {
+      cancelled = true;
+      loader.onload = null;
+      loader.onerror = null;
+    };
+  }, [dataUrl]);
+
+  return image;
+}
+
 interface TokenNodeProps {
   token: TokenDTO;
   grid: GridConfig;
@@ -129,6 +167,12 @@ function TokenNode({
   const size = Math.max(10, token.sizeCells * effectiveCellSize(grid));
   const radius = size / 2;
   const image = useAssetImage(token.imageAssetId, displayToken);
+  const iconPreset = getTokenIcon(
+    typeof token.meta?.icon === 'string' ? token.meta.icon : null,
+  );
+  const iconImage = useDataUrlImage(
+    image || !iconPreset ? null : tokenIconDataUrl(iconPreset.id, iconPreset.defaultAccent),
+  );
 
   const draggable =
     canInteract && canDragToken(token, { isGm, currentUserId });
@@ -211,19 +255,39 @@ function TokenNode({
             strokeWidth={2}
             listening={false}
           />
-          <Text
-            text={tokenInitials(token.name)}
-            width={size}
-            height={size}
-            offsetX={radius}
-            offsetY={radius}
-            fontSize={Math.max(9, radius * 0.72)}
-            fontStyle="bold"
-            align="center"
-            verticalAlign="middle"
-            fill="#f8fafc"
-            listening={false}
-          />
+          {iconPreset ? (
+            <Circle
+              radius={Math.max(4, radius - 3)}
+              stroke="#f8fafc"
+              strokeWidth={1}
+              opacity={0.28}
+              listening={false}
+            />
+          ) : null}
+          {iconPreset && iconImage ? (
+            <Image
+              image={iconImage}
+              width={size * 0.72}
+              height={size * 0.72}
+              offsetX={size * 0.36}
+              offsetY={size * 0.36}
+              listening={false}
+            />
+          ) : (
+            <Text
+              text={tokenInitials(token.name)}
+              width={size}
+              height={size}
+              offsetX={radius}
+              offsetY={radius}
+              fontSize={Math.max(9, radius * 0.72)}
+              fontStyle="bold"
+              align="center"
+              verticalAlign="middle"
+              fill="#f8fafc"
+              listening={false}
+            />
+          )}
         </Group>
       )}
 

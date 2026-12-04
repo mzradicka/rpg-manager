@@ -24,6 +24,7 @@ import {
   ImagePlus,
   Layers,
   Loader2,
+  Palette,
   Plus,
   Save,
   Shield,
@@ -49,6 +50,13 @@ import {
   entitiesApi,
   type CreateEntityInput,
 } from '../../api/client';
+import {
+  TOKEN_ICONS,
+  getTokenIcon,
+  renderTokenIconPngBlob,
+  tokenIconDataUrl,
+  type TokenIconPreset,
+} from '../../assets/tokenIcons';
 
 export interface EntitySheetModalProps {
   campaignId: string;
@@ -199,7 +207,8 @@ export function unmappedDataKeys(
   sections: TemplateSection[],
 ): string[] {
   const mapped = new Set(sections.flatMap((section) => section.fields.map((f) => f.key)));
-  return Object.keys(data).filter((key) => !mapped.has(key));
+  // `_icon` is an internal icon-pack key, never user data.
+  return Object.keys(data).filter((key) => key !== '_icon' && !mapped.has(key));
 }
 
 function messageOf(error: unknown): string {
@@ -912,7 +921,12 @@ export function EntitySheetModal({
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [armedDelete, setArmedDelete] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const iconPreset = getTokenIcon(
+    typeof data._icon === 'string' ? data._icon : null,
+  );
 
   const template = useMemo(
     () => templates.find((candidate) => candidate.id === templateId) ?? null,
@@ -961,6 +975,50 @@ export function EntitySheetModal({
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
+  }
+
+  /**
+   * Choose a built-in tactical icon: the preset id lands in `data._icon` and a
+   * rasterized PNG becomes the portrait when the browser can render one. Under
+   * canvas-less runtimes (or after an upload failure) the sheet silently keeps
+   * just the `data._icon` reference so the SVG data URL preview stays in charge.
+   */
+  function handlePickIcon(preset: TokenIconPreset) {
+    setError(null);
+    setIconPickerOpen(false);
+    setData((current) => ({ ...current, _icon: preset.id }));
+    setUploading(true);
+    void (async () => {
+      try {
+        const blob = await renderTokenIconPngBlob(
+          preset.id,
+          '#12161d',
+          preset.defaultAccent,
+        );
+        if (!blob) {
+          setPortraitAssetId(null);
+          return;
+        }
+        const file = new File([blob], `${preset.id}.png`, { type: 'image/png' });
+        const response = await assetsApi.upload(campaignId, file);
+        setPortraitAssetId(response.asset.id);
+      } catch {
+        // A failed icon rasterization upload degrades to the pure SVG preview.
+        setPortraitAssetId(null);
+      } finally {
+        setUploading(false);
+      }
+    })();
+  }
+
+  function handleRemovePortrait() {
+    setPortraitAssetId(null);
+    setIconPickerOpen(false);
+    setData((current) => {
+      if (!('_icon' in current)) return current;
+      const { _icon: _dropped, ...rest } = current;
+      return rest;
+    });
   }
 
   async function handleSave() {
@@ -1044,6 +1102,12 @@ export function EntitySheetModal({
                     alt={`${name || 'Entity'} portrait`}
                     className="h-full w-full object-cover"
                   />
+                ) : iconPreset ? (
+                  <img
+                    src={tokenIconDataUrl(iconPreset.id)}
+                    alt={`${name || 'Entity'} icon`}
+                    className="h-full w-full object-contain"
+                  />
                 ) : (
                   <span className="font-mono text-base font-bold tracking-wide text-ink-dim">
                     {initialsOf(name)}
@@ -1066,13 +1130,24 @@ export function EntitySheetModal({
                       <ImagePlus size={10} aria-hidden="true" />
                     )}
                   </button>
-                  {portraitAssetId ? (
+                  <button
+                    type="button"
+                    className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                    title="Built-in Icon"
+                    aria-label="Built-in Icon"
+                    aria-expanded={iconPickerOpen}
+                    disabled={uploading}
+                    onClick={() => setIconPickerOpen((open) => !open)}
+                  >
+                    <Palette size={10} aria-hidden="true" />
+                  </button>
+                  {portraitAssetId || iconPreset ? (
                     <button
                       type="button"
                       className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 text-danger"
                       title="Remove portrait"
                       aria-label="Remove portrait"
-                      onClick={() => setPortraitAssetId(null)}
+                      onClick={handleRemovePortrait}
                     >
                       <X size={10} aria-hidden="true" />
                     </button>
@@ -1085,6 +1160,35 @@ export function EntitySheetModal({
                     aria-label="Portrait image"
                     onChange={(event) => void handlePortrait(event)}
                   />
+                </div>
+              ) : null}
+              {canEdit && iconPickerOpen ? (
+                <div
+                  className="absolute left-0 top-full z-20 mt-1 grid w-48 grid-cols-4 gap-1 border border-line-strong bg-panel p-1.5 shadow-lg shadow-black/50"
+                  role="group"
+                  aria-label="Built-in token icons"
+                >
+                  {TOKEN_ICONS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`flex aspect-square items-center justify-center border p-0.5 ${
+                        iconPreset?.id === preset.id
+                          ? 'border-gm bg-gm-soft'
+                          : 'border-line hover:border-line-strong'
+                      }`}
+                      title={preset.label}
+                      aria-label={`Use ${preset.label} icon`}
+                      onClick={() => handlePickIcon(preset)}
+                    >
+                      <img
+                        src={tokenIconDataUrl(preset.id)}
+                        alt=""
+                        draggable={false}
+                        className="h-full w-full"
+                      />
+                    </button>
+                  ))}
                 </div>
               ) : null}
             </div>
