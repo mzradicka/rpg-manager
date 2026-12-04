@@ -103,6 +103,7 @@ export function CampaignLobby({
   const items = campaigns ?? remoteCampaigns;
   const isLoading = loading ?? remoteLoading;
   const shownError = error ?? remoteError;
+  const liveCount = items.filter((item) => Boolean(item.activeSceneId)).length;
 
   const onRefreshRef = useRef(onRefresh);
   useEffect(() => {
@@ -245,41 +246,72 @@ export function CampaignLobby({
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <div className="mx-auto w-full max-w-7xl px-4 py-5">
-        <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="mb-1 flex items-center gap-2">
-              <span className="h-1.5 w-1.5 bg-gm" aria-hidden="true" />
-              <span className="tactical-label">Operations Lobby</span>
+        <header className="relative mb-4 overflow-hidden border border-line bg-surface">
+          <img
+            src="/art/campaign-cover.jpg"
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover opacity-60"
+            draggable={false}
+          />
+          <div
+            className="absolute inset-0 bg-gradient-to-r from-[#0b0d11] via-[#0b0d11]/85 to-[#0b0d11]/40"
+            aria-hidden="true"
+          />
+          <div className="relative flex flex-wrap items-end justify-between gap-3 p-4">
+            <div>
+              <div className="mb-1 flex items-center gap-2">
+                <span className="h-1.5 w-1.5 bg-gm" aria-hidden="true" />
+                <span className="tactical-label">Operations Lobby</span>
+              </div>
+              <h1 className="text-xl font-semibold tracking-tight text-ink">
+                Campaign Roster
+              </h1>
+              <p className="mt-0.5 text-xs text-ink-dim">
+                Select an active campaign, join a table, or manage your roster.
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <span className="tactical-badge border-line text-ink-dim">
+                  <Users size={10} aria-hidden="true" />
+                  {items.length} campaigns
+                </span>
+                <span
+                  className={`tactical-badge ${
+                    liveCount > 0 ? 'text-success' : 'border-line text-ink-faint'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 ${
+                      liveCount > 0 ? 'bg-success' : 'bg-ink-faint'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  {liveCount} live
+                </span>
+              </div>
             </div>
-            <h1 className="text-xl font-semibold tracking-tight">
-              Campaign Roster
-            </h1>
-            <p className="mt-0.5 text-xs text-ink-dim">
-              Select an active campaign, join a table, or manage your roster.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span
-              className={`tactical-badge ${
-                canManage ? 'text-gm' : 'text-player'
-              }`}
-            >
-              {canManage ? <Shield size={11} /> : <User size={11} />}
-              {canManage ? 'GM' : 'PLAYER'}
-            </span>
-            <button
-              type="button"
-              className="tactical-btn"
-              onClick={() => void refresh()}
-              disabled={isLoading}
-            >
-              <RefreshCw
-                size={12}
-                className={isLoading ? 'animate-spin' : ''}
-                aria-hidden="true"
-              />
-              Refresh
-            </button>
+            <div className="flex items-center gap-2">
+              <span
+                className={`tactical-badge ${
+                  canManage ? 'text-gm' : 'text-player'
+                }`}
+              >
+                {canManage ? <Shield size={11} /> : <User size={11} />}
+                {canManage ? 'GM' : 'PLAYER'}
+              </span>
+              <button
+                type="button"
+                className="tactical-btn"
+                onClick={() => void refresh()}
+                disabled={isLoading}
+              >
+                <RefreshCw
+                  size={12}
+                  className={isLoading ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+                Refresh
+              </button>
+            </div>
           </div>
         </header>
 
@@ -489,132 +521,124 @@ export function CampaignLobby({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-line bg-surface/70">
-                    <th className="tactical-label px-3 py-2">Campaign</th>
-                    <th className="tactical-label px-3 py-2">Role</th>
-                    <th className="tactical-label px-3 py-2">Scene</th>
-                    <th className="tactical-label px-3 py-2">Invite</th>
-                    <th className="tactical-label px-3 py-2">Table display</th>
-                    <th className="tactical-label px-3 py-2 text-right">
-                      Action
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((campaign) => {
-                    const campaignIsGm = Boolean(
-                      campaign.inviteCode || campaign.displayToken,
-                    );
-                    const displayUrl = displayUrlFor(campaign);
-                    return (
-                      <tr
-                        key={campaign.id}
-                        className="border-b border-line/70 align-top last:border-b-0 hover:bg-panel-raised/60"
-                      >
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-start gap-2">
-                            <span
-                              className={`mt-1 h-2 w-2 shrink-0 ${
-                                campaign.activeSceneId
-                                  ? 'bg-success'
-                                  : 'bg-ink-faint'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-[13px] font-semibold text-ink">
-                                {campaign.name}
-                              </div>
-                              <div className="mt-0.5 line-clamp-2 max-w-md text-[11px] text-ink-faint">
-                                {campaign.description || 'No briefing supplied.'}
-                              </div>
-                              <div className="mt-1 font-mono text-[9px] tracking-wide text-ink-faint">
-                                ID {campaign.id.slice(0, 8)}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5">
+            <div className="grid grid-cols-1 gap-3 p-3 md:grid-cols-2 lg:grid-cols-3">
+              {items.map((campaign) => {
+                const campaignIsGm = Boolean(
+                  campaign.inviteCode || campaign.displayToken,
+                );
+                const displayUrl = displayUrlFor(campaign);
+                const isLive = Boolean(campaign.activeSceneId);
+                return (
+                  <article
+                    key={campaign.id}
+                    data-campaign-id={campaign.id}
+                    className="tactical-panel group flex flex-col overflow-hidden transition-colors hover:border-line-strong"
+                  >
+                    <div className="relative aspect-video overflow-hidden bg-canvas">
+                      <img
+                        src="/art/campaign-cover.jpg"
+                        alt=""
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                        draggable={false}
+                      />
+                      <div
+                        className="absolute inset-0 bg-gradient-to-t from-[#0b0d11] via-[#0b0d11]/45 to-[#0b0d11]/10"
+                        aria-hidden="true"
+                      />
+                      <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2.5">
+                        <span
+                          className={`tactical-badge ${
+                            isLive
+                              ? 'text-success'
+                              : 'border-line text-ink-faint'
+                          }`}
+                        >
                           <span
-                            className={`tactical-badge ${
-                              campaignIsGm ? 'text-gm' : 'text-player'
+                            className={`h-1.5 w-1.5 ${
+                              isLive ? 'bg-success' : 'bg-ink-faint'
                             }`}
-                          >
-                            {campaignIsGm ? (
-                              <Shield size={10} aria-hidden="true" />
-                            ) : (
-                              <User size={10} aria-hidden="true" />
-                            )}
-                            {campaignIsGm ? 'GM' : 'PLAYER'}
+                            aria-hidden="true"
+                          />
+                          {isLive ? 'LIVE' : 'NO SCENE'}
+                        </span>
+                        <span
+                          className={`tactical-badge ${
+                            campaignIsGm ? 'text-gm' : 'text-player'
+                          }`}
+                        >
+                          {campaignIsGm ? (
+                            <Shield size={10} aria-hidden="true" />
+                          ) : (
+                            <User size={10} aria-hidden="true" />
+                          )}
+                          {campaignIsGm ? 'GM' : 'PLAYER'}
+                        </span>
+                      </div>
+                      <div className="absolute inset-x-0 bottom-0 p-2.5">
+                        <h3 className="truncate text-[13px] font-semibold text-ink">
+                          {campaign.name}
+                        </h3>
+                        <div className="mt-0.5 font-mono text-[9px] tracking-wide text-ink-faint">
+                          ID {campaign.id.slice(0, 8)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-1 flex-col gap-2.5 p-3">
+                      <p className="line-clamp-2 min-h-[2.4em] text-[11px] leading-snug text-ink-faint">
+                        {campaign.description || 'No briefing supplied.'}
+                      </p>
+
+                      <div className="border-t border-line/70 pt-2">
+                        <div className="tactical-label mb-1">Invite Code</div>
+                        {campaignIsGm && campaign.inviteCode ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <code className="border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] tracking-[0.14em] text-gm">
+                              {campaign.inviteCode}
+                            </code>
+                            <button
+                              type="button"
+                              className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-1"
+                              onClick={() =>
+                                void copyValue(
+                                  `invite-${campaign.id}`,
+                                  campaign.inviteCode ?? '',
+                                )
+                              }
+                              title="Copy invite code"
+                            >
+                              {copiedKey === `invite-${campaign.id}` ? (
+                                <Check
+                                  size={11}
+                                  className="text-success"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <Copy size={11} aria-hidden="true" />
+                              )}
+                              <span className="sr-only">Copy invite code</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="font-mono text-[11px] text-ink-faint">
+                            Restricted
                           </span>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {campaign.activeSceneId ? (
-                            <div>
-                              <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold tracking-wide text-success uppercase">
-                                <span className="h-1.5 w-1.5 bg-success" />
-                                Live
-                              </span>
-                              <div className="mt-0.5 max-w-[120px] truncate font-mono text-[9px] text-ink-faint">
-                                {campaign.activeSceneId}
-                              </div>
-                            </div>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 font-mono text-[10px] tracking-wide text-ink-faint uppercase">
-                              <span className="h-1.5 w-1.5 bg-ink-faint" />
-                              Staging
+                        )}
+                      </div>
+
+                      {campaignIsGm && displayUrl ? (
+                        <div className="border-t border-line/70 pt-2">
+                          <div className="tactical-label mb-1">
+                            Table Display
+                          </div>
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className="min-w-0 truncate font-mono text-[10px] text-ink-dim"
+                              title={displayUrl}
+                            >
+                              {displayUrl}
                             </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {campaignIsGm && campaign.inviteCode ? (
-                            <div className="flex items-center gap-1.5">
-                              <code className="border border-line bg-surface px-1.5 py-0.5 font-mono text-[11px] tracking-[0.14em] text-gm">
-                                {campaign.inviteCode}
-                              </code>
-                              <button
-                                type="button"
-                                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-1"
-                                onClick={() =>
-                                  void copyValue(
-                                    `invite-${campaign.id}`,
-                                    campaign.inviteCode ?? '',
-                                  )
-                                }
-                                title="Copy invite code"
-                              >
-                                {copiedKey === `invite-${campaign.id}` ? (
-                                  <Check
-                                    size={11}
-                                    className="text-success"
-                                    aria-hidden="true"
-                                  />
-                                ) : (
-                                  <Copy size={11} aria-hidden="true" />
-                                )}
-                                <span className="sr-only">
-                                  Copy invite code
-                                </span>
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="font-mono text-[11px] text-ink-faint">
-                              Restricted
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {campaignIsGm && displayUrl ? (
-                            <div className="flex items-center gap-1.5">
-                              <span
-                                className="max-w-[170px] truncate font-mono text-[10px] text-ink-dim"
-                                title={displayUrl}
-                              >
-                                {displayUrl}
-                              </span>
+                            <div className="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
                                 className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-1"
@@ -639,28 +663,43 @@ export function CampaignLobby({
                                   Copy table display URL
                                 </span>
                               </button>
+                              <button
+                                type="button"
+                                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-1"
+                                onClick={() =>
+                                  window.open(
+                                    displayUrl,
+                                    '_blank',
+                                    'noopener,noreferrer',
+                                  )
+                                }
+                                title="Open table display"
+                              >
+                                <ExternalLink
+                                  size={11}
+                                  aria-hidden="true"
+                                />
+                                <span className="sr-only">
+                                  Open table display
+                                </span>
+                              </button>
                             </div>
-                          ) : (
-                            <span className="font-mono text-[11px] text-ink-faint">
-                              —
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          <button
-                            type="button"
-                            className="tactical-btn"
-                            onClick={() => openCampaign(campaign)}
-                          >
-                            <ExternalLink size={12} aria-hidden="true" />
-                            Open Campaign
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                          </div>
+                        </div>
+                      ) : null}
+
+                      <button
+                        type="button"
+                        className="tactical-btn mt-auto w-full"
+                        onClick={() => openCampaign(campaign)}
+                      >
+                        <ExternalLink size={12} aria-hidden="true" />
+                        Open Campaign
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

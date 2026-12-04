@@ -5,13 +5,40 @@
 import { useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  Layers,
   Loader2,
   Lock,
+  Map,
+  Monitor,
   Shield,
+  Sparkles,
   User,
 } from 'lucide-react';
 import type { UserRole } from '@rpg-manager/shared';
 import { useOptionalAuth } from '../state/auth';
+
+const HERO_HIGHLIGHTS = [
+  {
+    label: 'System-Agnostic Sheets',
+    detail: 'Any ruleset, one roster.',
+    icon: Layers,
+  },
+  {
+    label: 'Hierarchical Fog Maps',
+    detail: 'Reveal exactly what matters.',
+    icon: Map,
+  },
+  {
+    label: 'Live Table Display',
+    detail: 'Player-facing second screen.',
+    icon: Monitor,
+  },
+  {
+    label: 'BYOK AI Co-GM',
+    detail: 'Your key, your campaign.',
+    icon: Sparkles,
+  },
+] as const;
 
 export interface AuthScreenProps {
   initialMode?: 'login' | 'register';
@@ -81,9 +108,74 @@ export function AuthScreen({
 
   return (
     <main className="min-h-screen bg-canvas text-ink">
-      <div className="mx-auto flex min-h-screen w-full max-w-5xl flex-col items-center justify-center px-4 py-10">
-        <div className="w-full max-w-[380px]">
-          <div className="mb-4 flex items-center justify-between">
+      <div className="mx-auto flex min-h-screen w-full max-w-5xl items-center justify-center px-4 py-10">
+        <div className="grid w-full items-stretch gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,400px)]">
+          <aside
+            className="relative min-h-[320px] overflow-hidden border border-line bg-surface"
+            aria-label="Feature showcase"
+          >
+            <img
+              src="/art/auth-hero.jpg"
+              alt=""
+              className="absolute inset-0 h-full w-full object-cover"
+              draggable={false}
+            />
+            <div
+              className="absolute inset-0 bg-gradient-to-br from-[#0b0d11] via-[#0b0d11]/75 to-[#0b0d11]/45"
+              aria-hidden="true"
+            />
+            <div
+              className="absolute inset-0 opacity-[0.18]"
+              aria-hidden="true"
+              style={{
+                backgroundImage:
+                  'linear-gradient(to right, #38bdf8 1px, transparent 1px), linear-gradient(to bottom, #38bdf8 1px, transparent 1px)',
+                backgroundSize: '32px 32px',
+              }}
+            />
+            <div className="relative flex h-full flex-col justify-between gap-8 p-6">
+              <div>
+                <div className="mb-2 flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 bg-gm" aria-hidden="true" />
+                  <span className="tactical-label">Tactical Campaign OS</span>
+                </div>
+                <h2 className="max-w-md text-2xl leading-tight font-semibold tracking-tight text-ink">
+                  Run the table. Track the story.
+                </h2>
+                <p className="mt-2 max-w-sm text-xs leading-relaxed text-ink-dim">
+                  Maps, fog, entities, turns and a live player display — built
+                  for game masters who keep every thread in view.
+                </p>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {HERO_HIGHLIGHTS.map((highlight) => {
+                  const Icon = highlight.icon;
+                  return (
+                    <div
+                      key={highlight.label}
+                      className="border border-line/80 bg-canvas/70 px-2.5 py-2 backdrop-blur-sm"
+                    >
+                      <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-wide text-ink uppercase">
+                        <Icon
+                          size={12}
+                          className="shrink-0 text-gm"
+                          aria-hidden="true"
+                        />
+                        {highlight.label}
+                      </div>
+                      <p className="mt-1 text-[10px] leading-snug text-ink-faint">
+                        {highlight.detail}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
+
+          <div className="w-full max-w-[400px] justify-self-center lg:justify-self-end">
+            <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2.5">
               <span className="flex h-8 w-8 items-center justify-center border border-line bg-panel text-gm">
                 <Shield size={17} strokeWidth={2} />
@@ -288,6 +380,7 @@ export function AuthScreen({
           <p className="mt-3 text-center font-mono text-[10px] leading-relaxed tracking-wide text-ink-faint">
             SESSION COOKIE // HTTPONLY // SAME-SITE LAX
           </p>
+          </div>
         </div>
       </div>
     </main>
