@@ -10,7 +10,10 @@
     "konva",
     "docker",
     "byok-ai",
-    "undo-redo"
+    "undo-redo",
+    "ui-overhaul",
+    "minimap",
+    "token-icons"
   ],
   "summary": "Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.",
   "sections": [
@@ -422,6 +425,50 @@
               "`useUndoRedo` (`client/src/hooks/useUndoRedo.ts`)",
               "Client Workspace",
               "Ref-backed stack (`maxEntries = 100`) reversing/replaying `fog`, `token:move/create/delete`, `drawing:add/delete`, and `pin:create/delete` via `Ctrl+Z` / `Ctrl+Y`"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "Visual Workspace, Navigation & Token Pack Overhaul",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "UI/UX upgrade across Auth, Lobby, Map canvas HUD, Entity cards, and MapToolbar (`Issues #6-#9`), while keeping `shared/`, `server/`, and `TableDisplayPage` (`readOnly={true}`) clean of GM overlays."
+        },
+        {
+          "type": "table",
+          "headers": [
+            "Module / Asset",
+            "Purpose",
+            "Key Exports / Behavior"
+          ],
+          "rows": [
+            [
+              "`client/public/art/*.jpg`",
+              "Built-in UI artwork",
+              "`auth-hero.jpg` (AuthScreen), `campaign-cover.jpg` (CampaignLobby banner), `empty-map.jpg` (MapStage empty backdrop)"
+            ],
+            [
+              "`client/src/assets/tokenIcons.ts`",
+              "16-preset SVG token pack",
+              "`CATEGORY_DEFAULT_ICON`, `resolveEntityIconId`, `tokenIconSvg`, `tokenIconDataUrl`, `renderTokenIconPngBlob`"
+            ],
+            [
+              "`client/src/components/map/MapMinimap.tsx`",
+              "Interactive canvas navigator",
+              "Collapsible `176x104` overview with viewport frame and click/drag pan (`!readOnly`)"
+            ],
+            [
+              "`client/src/components/map/MapStage.tsx` & `SceneTreePanel.tsx`",
+              "Orientation HUD & scene thumbs",
+              "Top-right `map-compass-hud`, `map-scale-bar`, `map-zoom-controls`, plus `52x32` scene thumbnails with `LIVE`/`STAGED` borders"
+            ],
+            [
+              "`client/src/components/map/MapToolbar.tsx` & `CampaignWorkspace.tsx`",
+              "Contextual tools & breadcrumbs",
+              "`map-toolbar-context` sub-bar for Draw/Fog/Measure and clickable `scene-breadcrumb-bar` (`buildSceneAncestors`) with `LIVE FOR PLAYERS` / `GM STAGING ONLY` pills"
             ]
           ]
         }

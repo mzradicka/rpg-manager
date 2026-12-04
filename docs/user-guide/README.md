@@ -1,7 +1,7 @@
 # rpg-manager — User & Self-Hosting Guide
 
 - **Date:** 2026-12-03 (updated 2026-12-04)
-- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial
+- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs
 
 Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.
 
@@ -24,6 +24,7 @@ Setup, deployment, and gameplay guide for Game Masters and Players running self-
    - Exporting & Importing Campaigns
 9. **Tutorial: Running Your First 5-Minute Session**
 10. **AI Co-GM, Undo/Redo & Quality-of-Life Shortcuts**
+11. **Visual Navigation, Built-In Token Icons & Contextual Controls**
 
 ## 1. Overview & Key Concepts
 
@@ -140,3 +141,11 @@ In **Campaign Settings**, click **Export Campaign (.zip)** to download a full po
 - **Undo/Redo & Shortcuts**: `Ctrl+Z` / `Ctrl+Y` (`Cmd+Z` / `Cmd+Shift+Z`) undo/redo map edits; `V` Select, `H` Pan, `M` Measure Ruler, `F` Fit View, `Delete` remove selected token, `?` reopen the **Welcome Tutorial**.
 - **Quick Dice & Token Bar**: Use the top-bar **Dice** roller (`2d6+4`, `d20`, etc.) and the floating token quick bar (`0.5x–3x` scale, `+45°` rotate, lock, visibility).
 - **BYOK AI Co-GM**: Open **AI Settings** (top bar or Campaign Settings) to connect OpenAI, OpenRouter, Google Gemini, or local Ollama, then chat in the **AI Co-GM** sidebar tab and create suggested NPCs/items in one click.
+
+
+## 11. Visual Navigation, Built-In Token Icons & Contextual Controls
+
+- **Scene Breadcrumbs & Live Status**: The bar above the map canvas shows clickable parent-to-child scene breadcrumbs (`World -> Region -> Battle`) alongside a `LIVE FOR PLAYERS` or `GM STAGING ONLY` pill, map dimensions, and grid badge.
+- **Map Minimap, Compass & Zoom HUD**: Use the bottom-right collapsible **Minimap** to click or drag across large maps, and the top-right HUD for compass orientation, scale bar, zoom controls, and **Fit**.
+- **Contextual Draw, Fog & Measure Sub-Bar**: Selecting any **Draw/Erase**, **Fog**, or **Measure** tool opens a persistent contextual sub-bar directly below the toolbar with stroke/color swatches, Reveal/Hide mode switches, brush radius slider, polygon Finish/Cancel buttons, and scale presets.
+- **Built-In 16-Preset Token & Entity Icons + HP Bars**: Entity cards display portraits or built-in SVG class/role icons with inline HP/resource mini-bars; open an entity sheet to pick from 16 built-in vector tokens when custom art is unavailable.

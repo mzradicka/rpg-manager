@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  ChevronRight,
   Copy,
   Eye,
   FileText,
@@ -62,6 +63,7 @@ import type {
   VisibilityTargetType,
 } from '@rpg-manager/shared';
 import { scenesApi, type CreateSceneInput } from '../api/client';
+import { resolveEntityIconId } from '../assets/tokenIcons';
 import { AiAssistantPanel } from '../components/AiAssistantPanel';
 import { AiSettingsModal } from '../components/AiSettingsModal';
 import { CampaignSettingsModal } from '../components/CampaignSettingsModal';
@@ -233,6 +235,39 @@ function legacyCopyText(value: string): void {
   if (!copied) throw new Error('Clipboard copy failed');
 }
 
+/**
+ * Chain of parent scenes for `current`, ordered root-first. Cycle-safe: a
+ * `Set` of visited ids stops parent loops (including loops that route back
+ * through the current scene) instead of spinning forever.
+ */
+export function buildSceneAncestors(
+  scenes: SceneSummaryDTO[],
+  current: SceneDetailDTO | null,
+): SceneSummaryDTO[] {
+  if (!current) return [];
+  const byId = new Map<string, SceneSummaryDTO>();
+  for (const scene of scenes) byId.set(scene.id, scene);
+
+  const ancestors: SceneSummaryDTO[] = [];
+  const visited = new Set<string>([current.id]);
+  let parentId = current.parentSceneId;
+  while (parentId != null && !visited.has(parentId)) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    visited.add(parent.id);
+    ancestors.unshift(parent);
+    parentId = parent.parentSceneId;
+  }
+  return ancestors;
+}
+
+/** Compact grid summary for the breadcrumb bar badge. */
+function gridBadgeFor(grid: SceneDetailDTO['grid']): string {
+  if (grid.type === 'none') return 'GRIDLESS';
+  const shape = grid.type === 'square' ? 'SQUARE' : 'HEX';
+  return `${shape} ${grid.cellSize}px`;
+}
+
 export function CampaignWorkspace({
   campaignId,
   onBackToLobby,
@@ -346,6 +381,10 @@ export function CampaignWorkspace({
 
   const staging = isGm && displayScene != null && displayScene.id !== activeSceneId;
 
+  /* -- scene hierarchy breadcrumb bar ------------------------------------- */
+  const sceneAncestors = buildSceneAncestors(scenes, displayScene);
+  const sceneIsLive = displayScene != null && displayScene.id === activeSceneId;
+
   const openScene = useCallback(
     (sceneId: string) => {
       if (isGm) {
@@ -414,6 +453,7 @@ export function CampaignWorkspace({
         entityId: entity.id,
         imageAssetId: entity.portraitAssetId,
         ownerUserId: entity.ownerUserId,
+        meta: { icon: resolveEntityIconId(entity) },
         x: Math.round(center.x),
         y: Math.round(center.y),
         sizeCells: 1,
@@ -438,6 +478,7 @@ export function CampaignWorkspace({
         entityId: payload.entityId,
         imageAssetId: entity?.portraitAssetId ?? payload.portraitAssetId,
         ownerUserId: payload.ownerUserId,
+        ...(entity ? { meta: { icon: resolveEntityIconId(entity) } } : {}),
         x,
         y,
         sizeCells: 1,
@@ -1088,6 +1129,60 @@ export function CampaignWorkspace({
               setMeasureUnitLabel(unitLabel);
             }}
           />
+
+          {/* -- Scene hierarchy breadcrumb bar ------------------------------ */}
+          {displayScene ? (
+            <nav
+              data-testid="scene-breadcrumb-bar"
+              aria-label="Scene hierarchy"
+              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border border-line bg-surface px-2 py-1"
+            >
+              <ol className="flex min-w-0 flex-wrap items-center gap-1">
+                {sceneAncestors.map((ancestor) => (
+                  <li key={ancestor.id} className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[11px]"
+                      title={`Open scene ${ancestor.name}`}
+                      onClick={() => openScene(ancestor.id)}
+                    >
+                      {ancestor.name} ({ancestor.mapType})
+                    </button>
+                    <ChevronRight
+                      size={11}
+                      className="text-ink-faint"
+                      aria-hidden="true"
+                    />
+                  </li>
+                ))}
+                <li className="flex min-w-0 items-center">
+                  <span
+                    aria-current="page"
+                    className="truncate text-[11px] font-semibold text-ink"
+                  >
+                    {displayScene.name} ({displayScene.mapType})
+                  </span>
+                </li>
+              </ol>
+              <span className="flex flex-wrap items-center gap-2">
+                {sceneIsLive ? (
+                  <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-success uppercase">
+                    LIVE FOR PLAYERS
+                  </span>
+                ) : isGm ? (
+                  <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-gm uppercase">
+                    GM STAGING ONLY
+                  </span>
+                ) : null}
+                <span className="tnum font-mono text-[10px] text-ink-dim">
+                  {displayScene.width}×{displayScene.height}
+                </span>
+                <span className="border border-line px-1 font-mono text-[9px] tracking-[0.08em] text-ink-dim uppercase">
+                  {gridBadgeFor(displayScene.grid)}
+                </span>
+              </span>
+            </nav>
+          ) : null}
 
           <div
             ref={stagePaneRef}

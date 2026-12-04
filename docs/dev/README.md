@@ -1,7 +1,7 @@
 # rpg-manager — Developer & Architecture Wiki
 
 - **Date:** 2026-12-03 (updated 2026-12-04)
-- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo
+- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons
 
 Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.
 
@@ -21,6 +21,7 @@ Authoritative architecture, schema, WebSocket protocol, Konva rendering, and bui
 7. **Konva Canvas & Map Engine Architecture**
 8. **Developer Tutorial: Adding a Custom Sheet Field Type**
 9. **BYOK AI Assistant & Undo/Redo Additions**
+10. **Visual Workspace, Navigation & Token Pack Overhaul**
 
 ## 1. Technical Stack & Monorepo Layout
 
@@ -181,3 +182,16 @@ Added per-user OpenAI-compatible BYOK AI configuration (`ai_configs` SQLite tabl
 | `POST /api/ai/test` | `requireAuth` | Probes `GET /models` with `404`/`405` fallback to minimal `/chat/completions`; sanitizes errors |
 | `POST /api/campaigns/:id/ai/chat` | `requireCampaignMember` | Rejects client `'system'` roles; builds context strictly via `projectCampaignState` (strips `gmNotes` & hidden scenes for players) |
 | `useUndoRedo` (`client/src/hooks/useUndoRedo.ts`) | Client Workspace | Ref-backed stack (`maxEntries = 100`) reversing/replaying `fog`, `token:move/create/delete`, `drawing:add/delete`, and `pin:create/delete` via `Ctrl+Z` / `Ctrl+Y` |
+
+
+## 10. Visual Workspace, Navigation & Token Pack Overhaul
+
+UI/UX upgrade across Auth, Lobby, Map canvas HUD, Entity cards, and MapToolbar (`Issues #6-#9`), while keeping `shared/`, `server/`, and `TableDisplayPage` (`readOnly={true}`) clean of GM overlays.
+
+| Module / Asset | Purpose | Key Exports / Behavior |
+| --- | --- | --- |
+| `client/public/art/*.jpg` | Built-in UI artwork | `auth-hero.jpg` (AuthScreen), `campaign-cover.jpg` (CampaignLobby banner), `empty-map.jpg` (MapStage empty backdrop) |
+| `client/src/assets/tokenIcons.ts` | 16-preset SVG token pack | `CATEGORY_DEFAULT_ICON`, `resolveEntityIconId`, `tokenIconSvg`, `tokenIconDataUrl`, `renderTokenIconPngBlob` |
+| `client/src/components/map/MapMinimap.tsx` | Interactive canvas navigator | Collapsible `176x104` overview with viewport frame and click/drag pan (`!readOnly`) |
+| `client/src/components/map/MapStage.tsx` & `SceneTreePanel.tsx` | Orientation HUD & scene thumbs | Top-right `map-compass-hud`, `map-scale-bar`, `map-zoom-controls`, plus `52x32` scene thumbnails with `LIVE`/`STAGED` borders |
+| `client/src/components/map/MapToolbar.tsx` & `CampaignWorkspace.tsx` | Contextual tools & breadcrumbs | `map-toolbar-context` sub-bar for Draw/Fog/Measure and clickable `scene-breadcrumb-bar` (`buildSceneAncestors`) with `LIVE FOR PLAYERS` / `GM STAGING ONLY` pills |
