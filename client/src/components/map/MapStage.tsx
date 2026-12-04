@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent } from 'react';
 import type Konva from 'konva';
+import { ZoomIn, ZoomOut } from 'lucide-react';
 import {
   Circle,
   Group,
@@ -40,6 +41,7 @@ import { useAssetImage, type DisplayViewport } from '../../hooks/useCampaignSock
 import { DrawingLayer, type DrawingPreview } from './DrawingLayer';
 import { FogLayer } from './FogLayer';
 import { columnLabel, GridLayer } from './GridLayer';
+import { MapMinimap } from './MapMinimap';
 import { PinLayer } from './PinLayer';
 import { FALLBACK_CELL_SIZE, TokenLayer } from './TokenLayer';
 
@@ -121,6 +123,161 @@ export const MAP_SCALE_MAX = 4.0;
 export function clampMapScale(scale: number): number {
   if (!Number.isFinite(scale) || scale <= 0) return 1;
   return Math.min(MAP_SCALE_MAX, Math.max(MAP_SCALE_MIN, scale));
+}
+
+/* --------------------------------------------------------------------------
+ * Compass HUD visuals
+ * ------------------------------------------------------------------------ */
+
+/** Zoom step factor applied by the HUD zoom controls. */
+const ZOOM_STEP = 1.25;
+
+/** Scale-bar caliper width bounds (px) for the HUD scale readout. */
+const SCALE_BAR_MIN_PX = 24;
+const SCALE_BAR_MAX_PX = 96;
+
+/**
+ * Crisp vector compass rose on a 72x72 grid: double ring, 45-degree ticks,
+ * four slate cardinal points with the north point and `N` letter
+ * highlighted in tactical amber (`#f59e0b`).
+ */
+function CompassRose({
+  size,
+  testId,
+}: {
+  size: number;
+  testId?: string;
+}) {
+  const tickCoordinates = [45, 135, 225, 315].map((angle) => {
+    const rad = (angle * Math.PI) / 180;
+    return {
+      key: angle,
+      x1: 36 + Math.cos(rad) * 21.5,
+      y1: 36 + Math.sin(rad) * 21.5,
+      x2: 36 + Math.cos(rad) * 26,
+      y2: 36 + Math.sin(rad) * 26,
+    };
+  });
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 72 72"
+      aria-hidden="true"
+      data-testid={testId}
+      className="block select-none"
+    >
+      <circle
+        cx="36"
+        cy="36"
+        r="27"
+        fill="#12161d"
+        stroke="#334052"
+        strokeWidth="2"
+      />
+      <circle
+        cx="36"
+        cy="36"
+        r="21.5"
+        fill="none"
+        stroke="#262f3d"
+        strokeWidth="1"
+      />
+      {tickCoordinates.map((tick) => (
+        <line
+          key={tick.key}
+          x1={tick.x1}
+          y1={tick.y1}
+          x2={tick.x2}
+          y2={tick.y2}
+          stroke="#334052"
+          strokeWidth="1.5"
+        />
+      ))}
+
+      {/* East / south / west points in slate. */}
+      <path d="M61 36 L36 32.5 L36 36 Z" fill="#46566d" />
+      <path d="M61 36 L36 39.5 L36 36 Z" fill="#262f3d" />
+      <path d="M36 61 L32.5 36 L36 36 Z" fill="#46566d" />
+      <path d="M36 61 L39.5 36 L36 36 Z" fill="#262f3d" />
+      <path d="M11 36 L36 32.5 L36 36 Z" fill="#46566d" />
+      <path d="M11 36 L36 39.5 L36 36 Z" fill="#262f3d" />
+
+      {/* North point highlighted in GM amber. */}
+      <path d="M36 11 L32.5 36 L36 36 Z" fill="#f59e0b" />
+      <path d="M36 11 L39.5 36 L36 36 Z" fill="#8a5f0a" />
+
+      <circle
+        cx="36"
+        cy="36"
+        r="3.5"
+        fill="#12161d"
+        stroke="#f59e0b"
+        strokeWidth="1.5"
+      />
+
+      <text
+        data-testid={testId ? `${testId}-n` : undefined}
+        x="36"
+        y="8"
+        textAnchor="middle"
+        fill="#f59e0b"
+        fontSize="8.5"
+        fontFamily="JetBrains Mono, IBM Plex Mono, monospace"
+        fontWeight="700"
+      >
+        N
+      </text>
+      <text
+        x="67"
+        y="39"
+        textAnchor="middle"
+        fill="#67758a"
+        fontSize="8"
+        fontFamily="JetBrains Mono, IBM Plex Mono, monospace"
+        fontWeight="700"
+      >
+        E
+      </text>
+      <text
+        x="36"
+        y="70"
+        textAnchor="middle"
+        fill="#67758a"
+        fontSize="8"
+        fontFamily="JetBrains Mono, IBM Plex Mono, monospace"
+        fontWeight="700"
+      >
+        S
+      </text>
+      <text
+        x="5"
+        y="39"
+        textAnchor="middle"
+        fill="#67758a"
+        fontSize="8"
+        fontFamily="JetBrains Mono, IBM Plex Mono, monospace"
+        fontWeight="700"
+      >
+        W
+      </text>
+    </svg>
+  );
+}
+
+/** Caliper bar width (px) for one grid cell at the current zoom. */
+function scaleBarCaliperWidth(
+  scene: SceneDetailDTO,
+  stageScale: number,
+): number {
+  const cellSize =
+    scene.grid.type !== 'none' && scene.grid.cellSize > 0
+      ? scene.grid.cellSize
+      : FALLBACK_CELL_SIZE;
+  const scaled = cellSize * stageScale;
+  if (!Number.isFinite(scaled)) return SCALE_BAR_MIN_PX;
+  return Math.min(SCALE_BAR_MAX_PX, Math.max(SCALE_BAR_MIN_PX, scaled));
 }
 
 /* --------------------------------------------------------------------------
@@ -415,6 +572,55 @@ export function MapStage({
         scale,
       };
       hasFittedRef.current = true;
+      applyViewport(next);
+      onViewportChangeRef.current?.(next);
+    },
+    [applyViewport],
+  );
+
+  /**
+   * Zooms to `nextScale` while pinning the world point currently under the
+   * stage centre, so the HUD zoom controls never yank the camera sideways.
+   */
+  const zoomAroundCenter = useCallback(
+    (nextScale: number) => {
+      const box = sizeRef.current;
+      const view = viewportRef.current;
+      const scale = clampMapScale(nextScale);
+      const centerX = box.width / 2;
+      const centerY = box.height / 2;
+      const worldX = (centerX - view.x) / view.scale;
+      const worldY = (centerY - view.y) / view.scale;
+      const next: MapViewport = {
+        x: centerX - worldX * scale,
+        y: centerY - worldY * scale,
+        scale,
+      };
+      applyViewport(next);
+      onViewportChangeRef.current?.(next);
+    },
+    [applyViewport],
+  );
+
+  const handleZoomOut = useCallback(() => {
+    zoomAroundCenter(viewportRef.current.scale / ZOOM_STEP);
+  }, [zoomAroundCenter]);
+
+  const handleZoomReset = useCallback(() => {
+    zoomAroundCenter(1);
+  }, [zoomAroundCenter]);
+
+  const handleZoomIn = useCallback(() => {
+    zoomAroundCenter(viewportRef.current.scale * ZOOM_STEP);
+  }, [zoomAroundCenter]);
+
+  const handleFitView = useCallback(() => {
+    fitViewTo(scene, sizeRef.current);
+  }, [fitViewTo, scene]);
+
+  /** Minimap navigation: apply and report the requested viewport verbatim. */
+  const handleMinimapNavigate = useCallback(
+    (next: MapViewport) => {
       applyViewport(next);
       onViewportChangeRef.current?.(next);
     },
@@ -1282,9 +1488,29 @@ export function MapStage({
         className="relative h-full w-full overflow-hidden bg-canvas"
         data-testid="map-stage-empty"
       >
-        <div className="absolute inset-0 flex items-center justify-center font-mono text-xs tracking-[0.18em] text-ink-faint uppercase">
-          No scene loaded
-        </div>
+        {readOnly ? (
+          <div className="absolute inset-0 flex items-center justify-center font-mono text-xs tracking-[0.18em] text-ink-faint uppercase">
+            No scene loaded
+          </div>
+        ) : (
+          <>
+            <img
+              src="/art/empty-map.jpg"
+              alt=""
+              draggable={false}
+              className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover opacity-30"
+            />
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
+              <CompassRose size={88} testId="map-empty-compass" />
+              <div className="font-mono text-xs tracking-[0.18em] text-ink-faint uppercase">
+                No scene loaded
+              </div>
+              <p className="max-w-xs text-[11px] leading-relaxed text-ink-dim">
+                Create or select a scene in the left panel
+              </p>
+            </div>
+          </>
+        )}
       </div>
     );
   }
@@ -1566,6 +1792,74 @@ export function MapStage({
               {Math.round(viewport.scale * 100)}%
             </span>
           </div>
+
+          {/* Top-right compass HUD: rose, scale bar and zoom controls. */}
+          <div
+            data-testid="map-compass-hud"
+            className="absolute right-2 top-2 z-20 flex flex-col items-end gap-1.5 border border-line bg-surface/90 p-1.5"
+          >
+            <CompassRose size={56} testId="map-compass-rose" />
+            <div
+              data-testid="map-scale-bar"
+              className="flex flex-col items-end gap-0.5"
+            >
+              <span className="font-mono text-[9px] tracking-[0.08em] text-ink-dim uppercase">
+                1 sq = {measureUnitsPerCell} {measureUnitLabel}
+              </span>
+              <div
+                data-testid="map-scale-caliper"
+                aria-hidden="true"
+                className="h-[6px] border-x-2 border-t-2 border-gm/80"
+                style={{ width: scaleBarCaliperWidth(scene, viewport.scale) }}
+              />
+            </div>
+            <div
+              data-testid="map-zoom-controls"
+              className="flex items-center gap-0.5"
+            >
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+                aria-label="Zoom out"
+                onClick={handleZoomOut}
+              >
+                <ZoomOut size={11} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[10px]"
+                aria-label="Reset zoom to 100%"
+                onClick={handleZoomReset}
+              >
+                100%
+              </button>
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+                aria-label="Zoom in"
+                onClick={handleZoomIn}
+              >
+                <ZoomIn size={11} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[10px]"
+                aria-label="Fit map to view"
+                onClick={handleFitView}
+              >
+                Fit
+              </button>
+            </div>
+          </div>
+
+          {/* Bottom-right navigation minimap. */}
+          <MapMinimap
+            scene={scene}
+            viewport={viewport}
+            stageSize={size}
+            displayToken={displayToken}
+            onNavigate={handleMinimapNavigate}
+          />
 
           {fogPolyDraft ? (
             <div

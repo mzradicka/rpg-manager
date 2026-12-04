@@ -9,13 +9,16 @@
 
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
+  Drama,
   Eye,
   FolderTree,
+  Globe,
   Layers,
   Loader2,
   MapPin,
   Plus,
   Radio,
+  Swords,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -98,6 +101,33 @@ function mapTypeBadgeClass(mapType: MapType): string {
   }
 }
 
+/** Thumbnail source: uploaded background art or the shared empty-map art. */
+function sceneThumbnailSrc(scene: SceneSummaryDTO): string {
+  return scene.backgroundAssetId
+    ? assetsApi.url(scene.backgroundAssetId)
+    : '/art/empty-map.jpg';
+}
+
+/** Crisp inline SVG map-type glyph overlaid on the row thumbnail. */
+function SceneMapTypeBadge({ mapType }: { mapType: MapType }) {
+  const label = mapType.toUpperCase();
+  return (
+    <span
+      data-testid={`scene-maptype-${mapType}`}
+      title={label}
+      className={`absolute bottom-0 right-0 flex h-3.5 w-3.5 items-center justify-center border border-line bg-canvas/90 ${mapTypeBadgeClass(mapType)}`}
+    >
+      {mapType === 'world' ? (
+        <Globe size={9} strokeWidth={2.25} aria-hidden="true" />
+      ) : mapType === 'battle' ? (
+        <Swords size={9} strokeWidth={2.25} aria-hidden="true" />
+      ) : (
+        <Drama size={9} strokeWidth={2.25} aria-hidden="true" />
+      )}
+    </span>
+  );
+}
+
 function visibilityBadge(scene: SceneSummaryDTO): {
   label: string;
   className: string;
@@ -108,7 +138,7 @@ function visibilityBadge(scene: SceneSummaryDTO): {
     case 'custom':
       return { label: 'CUSTOM', className: 'text-warning' };
     default:
-      return { label: 'GM ONLY', className: 'text-gm' };
+      return { label: 'HIDDEN', className: 'text-gm' };
   }
 }
 
@@ -346,8 +376,25 @@ export function SceneTreePanel({
 
       <ul className="min-h-0 flex-1 overflow-y-auto py-1">
         {rows.length === 0 ? (
-          <li className="px-3 py-6 text-center text-[11px] text-ink-faint">
-            No scenes yet.
+          <li className="px-3 py-6">
+            <div className="flex flex-col items-center gap-2.5 text-center">
+              <span className="relative block h-[72px] w-[116px] overflow-hidden border border-line bg-canvas">
+                <img
+                  src="/art/empty-map.jpg"
+                  alt=""
+                  draggable={false}
+                  className="h-full w-full select-none object-cover opacity-70"
+                />
+              </span>
+              <span className="font-mono text-[11px] tracking-[0.14em] text-ink-faint uppercase">
+                No scenes yet.
+              </span>
+              <p className="max-w-[220px] text-[10px] leading-relaxed text-ink-faint">
+                {isGm
+                  ? 'Use the New Scene button above to create your first map, then push it live for the table.'
+                  : 'Your GM has not built any scenes yet. Ask them to publish the first map.'}
+              </p>
+            </div>
           </li>
         ) : (
           rows.map(({ scene, depth }) => {
@@ -361,9 +408,13 @@ export function SceneTreePanel({
                 key={scene.id}
                 data-depth={depth}
                 data-scene-id={scene.id}
-                className={`flex items-center gap-1 border-b border-line/50 px-1.5 py-1 last:border-b-0 ${
-                  selected ? 'bg-panel-raised' : 'hover:bg-panel-raised/50'
-                }`}
+                className={`flex items-center gap-1 border-b border-line/50 border-l-2 px-1.5 py-1 last:border-b-0 ${
+                  live
+                    ? 'border-l-success'
+                    : selected
+                      ? 'border-l-gm'
+                      : 'border-l-transparent'
+                } ${selected ? 'bg-panel-raised' : 'hover:bg-panel-raised/50'}`}
               >
                 <button
                   type="button"
@@ -380,12 +431,26 @@ export function SceneTreePanel({
                   ) : (
                     <span className="h-1.5 w-1.5 shrink-0 bg-ink-faint/60" />
                   )}
+                  <span className="relative h-8 w-[52px] shrink-0 overflow-hidden border border-line bg-canvas">
+                    <img
+                      src={sceneThumbnailSrc(scene)}
+                      alt=""
+                      draggable={false}
+                      className="pointer-events-none h-full w-full select-none object-cover"
+                    />
+                    <SceneMapTypeBadge mapType={scene.mapType} />
+                  </span>
                   <span className="truncate text-[12px] font-medium text-ink">
                     {scene.name}
                   </span>
                   {live ? (
                     <span className="tactical-badge shrink-0 text-success">
                       LIVE
+                    </span>
+                  ) : null}
+                  {selected && !live ? (
+                    <span className="tactical-badge shrink-0 text-gm">
+                      STAGED
                     </span>
                   ) : null}
                   <span
