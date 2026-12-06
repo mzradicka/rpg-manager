@@ -1,7 +1,7 @@
 # rpg-manager — Developer & Architecture Wiki
 
 - **Date:** 2026-12-03 (updated 2026-12-06)
-- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons, floating-glass, option-a, production-ready, security, admin-cli
+- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons, floating-glass, option-a, production-ready, security, admin-cli, cyberpunk-red-demo, auto-seed, docker-non-root
 
 Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.
 
@@ -24,6 +24,7 @@ Authoritative architecture, schema, WebSocket protocol, Konva rendering, and bui
 10. **Visual Workspace, Navigation & Token Pack Overhaul**
 11. **Option A Floating Glass Canvas Redesign**
 12. **Production Hardening, Auth Lifecycle & Operator CLI**
+13. **Bundled Cyberpunk RED Demo & Auto-Seed**
 
 ## 1. Technical Stack & Monorepo Layout
 
@@ -216,3 +217,11 @@ Replaced stacked top bars and dual opaque sidebars with an edge-to-edge Floating
 | Member RBAC | `PATCH / DELETE /api/campaigns/:id/members/:userId` | Promote/demote co-GMs or remove/leave members while protecting `owner_gm_id` + cleaning `visibility_rules` |
 | Server & Asset Hardening | `app.ts`, `auth.ts`, `assets.ts`, `Dockerfile` | Sliding-window IP rate limit (`429`), `trustProxy`, security headers, DB `/api/health` check (`503`), image magic-byte check (`400 invalid_image`), `CSP: sandbox`, non-root `USER node` |
 | Client Resilience | `ErrorBoundary.tsx`, `AccountModal.tsx`, `useCampaignSocket.ts` | SPA + MapStage error containment, `401` session refresh, `403`/`404` recovery card, WS `Reconnect` trigger, responsive Top Pill Dock |
+
+
+## 13. Bundled Cyberpunk RED Demo & Auto-Seed
+
+- **Deterministic Generator (`server/scripts/generate-demo-campaign.mjs`)**: Pure-Node RGBA rasterizer + CRC32 PNG encoder + JSZip packaging `server/bundled/cyberpunk-red-starter.zip` (`npm run build:demo`).
+- **Auto-Seed & API (`server/src/services/demoSeed.ts`)**: `POST /api/auth/register` auto-imports `config.bundledDemoPath` when registering the first GM (`AUTO_SEED_DEMO=true` outside tests); `POST /api/campaigns/seed-demo` lets any GM load a fresh copy (`201`).
+- **Turn Tracker UUID Remap (`server/src/services/exportImport.ts`)**: Remaps imported `turnTracker.entries[].entityId` and `tokenId` cleanly onto freshly minted UUIDs.
+- **Docker Bundle (`Dockerfile`)**: Copies `server/bundled` into `/app/server/bundled` before `chown -R node:node /app /data`.

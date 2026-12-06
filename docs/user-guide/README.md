@@ -1,7 +1,7 @@
 # rpg-manager — User & Self-Hosting Guide
 
 - **Date:** 2026-12-03 (updated 2026-12-06)
-- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs, floating-glass, scene-filmstrip, admin-cli, account, members
+- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs, floating-glass, scene-filmstrip, admin-cli, account, members, cyberpunk-red, friend-server, walkthrough
 
 Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.
 
@@ -27,6 +27,7 @@ Setup, deployment, and gameplay guide for Game Masters and Players running self-
 11. **Visual Navigation, Built-In Token Icons & Contextual Controls**
 12. **Floating Glass Workspace Layout**
 13. **User Administration, Co-GMs & Campaign Management**
+14. **Deploying for Friends & Playing Redline at Kabuki Market**
 
 ## 1. Overview & Key Concepts
 
@@ -166,3 +167,10 @@ In **Campaign Settings**, click **Export Campaign (.zip)** to download a full po
 - **Promoting GMs or Resetting Passwords**: Run `npm run admin -- promote <username>` (or `create-gm`, `reset-password`, `list-users`) against your host `DATA_DIR`.
 - **Changing Password**: Click **Change password** in the Lobby header or Workspace dock to update your account password.
 - **Managing Co-GMs & Deleting Campaigns**: Open **Campaign Settings** to promote a member to **Co-GM**, remove players, or permanently delete a campaign in the **Danger Zone** (or from Campaign Lobby cards).
+
+
+## 14. Deploying for Friends & Playing Redline at Kabuki Market
+
+- **Friend-Server Docker Deploy**: Copy/clone the repo to the host, run `docker compose up -d --build`, and open port `3000` (or serve behind HTTPS/Tailscale).
+- **Auto-Loaded Cyberpunk RED Starter**: Registering the first GM automatically imports **Redline at Kabuki Market** (Kabuki Sector district map, Afterlife Alleyway Ambush, hidden Kiroshi Sub-Basement Vault, 4 crew + 2 threats on `Neon Streetrunner` templates). Re-import anytime via **Load Cyberpunk RED Demo** in the lobby.
+- **Guided Table Tutorial**: Open **Tutorial** (`?`) to follow each step directly on *Redline at Kabuki Market*.

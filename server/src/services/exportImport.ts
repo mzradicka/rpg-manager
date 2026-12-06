@@ -616,6 +616,8 @@ export async function importCampaignZip(
     (readOptionalString(value) && entityIds.get(readString(value))) || null;
   const mapSceneId = (value: unknown): string | null =>
     (readOptionalString(value) && sceneIds.get(readString(value))) || null;
+  const mapTokenId = (value: unknown): string | null =>
+    (readOptionalString(value) && tokenIds.get(readString(value))) || null;
   const mapAssetId = (value: unknown): string | null =>
     (readOptionalString(value) && assetIds.get(readString(value))) || null;
 
@@ -633,9 +635,21 @@ export async function importCampaignZip(
       DEFAULT_CAMPAIGN_SETTINGS.allowPlayerDrawing,
     ),
   };
+  // Entity & token ids were all allocated above, so the turn tracker can be
+  // sanitized against the fresh UUID maps: stale `cpr-*` / source ids never
+  // survive the import (`null` when absent or unmatched), `round` clamps to
+  // at least 1 and every entry is coerced back to the canonical shape.
   const turnTrackerSource = asRecord(source.turnTracker);
+  const turnEntriesSource: unknown[] | null = Array.isArray(
+    turnTrackerSource.entries,
+  )
+    ? turnTrackerSource.entries
+    : null;
   const turnTracker: TurnTrackerState = {
-    round: readNumber(turnTrackerSource.round, DEFAULT_TURN_TRACKER.round),
+    round: Math.max(
+      1,
+      Math.floor(readNumber(turnTrackerSource.round, DEFAULT_TURN_TRACKER.round)),
+    ),
     visibleToPlayers: readBoolean(
       turnTrackerSource.visibleToPlayers,
       DEFAULT_TURN_TRACKER.visibleToPlayers,
@@ -644,8 +658,19 @@ export async function importCampaignZip(
       turnTrackerSource.visibleOnDisplay,
       DEFAULT_TURN_TRACKER.visibleOnDisplay,
     ),
-    entries: Array.isArray(turnTrackerSource.entries)
-      ? (turnTrackerSource.entries as TurnTrackerState['entries'])
+    entries: turnEntriesSource
+      ? turnEntriesSource.map((raw) => {
+          const entry = asRecord(raw);
+          return {
+            id: readString(entry.id) || generateId(),
+            label: readString(entry.label),
+            initiative: readNumber(entry.initiative, 0),
+            entityId: mapEntityId(entry.entityId),
+            tokenId: mapTokenId(entry.tokenId),
+            visibleToPlayers: readBoolean(entry.visibleToPlayers, false),
+            active: readBoolean(entry.active, false),
+          };
+        })
       : DEFAULT_TURN_TRACKER.entries,
   };
 

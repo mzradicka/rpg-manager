@@ -18,7 +18,10 @@
     "option-a",
     "production-ready",
     "security",
-    "admin-cli"
+    "admin-cli",
+    "cyberpunk-red-demo",
+    "auto-seed",
+    "docker-non-root"
   ],
   "summary": "Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.",
   "sections": [
@@ -531,6 +534,20 @@
               "`ErrorBoundary.tsx`, `AccountModal.tsx`, `useCampaignSocket.ts`",
               "SPA + MapStage error containment, `401` session refresh, `403`/`404` recovery card, WS `Reconnect` trigger, responsive Top Pill Dock"
             ]
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "Bundled Cyberpunk RED Demo & Auto-Seed",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "**Deterministic Generator (`server/scripts/generate-demo-campaign.mjs`)**: Pure-Node RGBA rasterizer + CRC32 PNG encoder + JSZip packaging `server/bundled/cyberpunk-red-starter.zip` (`npm run build:demo`).",
+            "**Auto-Seed & API (`server/src/services/demoSeed.ts`)**: `POST /api/auth/register` auto-imports `config.bundledDemoPath` when registering the first GM (`AUTO_SEED_DEMO=true` outside tests); `POST /api/campaigns/seed-demo` lets any GM load a fresh copy (`201`).",
+            "**Turn Tracker UUID Remap (`server/src/services/exportImport.ts`)**: Remaps imported `turnTracker.entries[].entityId` and `tokenId` cleanly onto freshly minted UUIDs.",
+            "**Docker Bundle (`Dockerfile`)**: Copies `server/bundled` into `/app/server/bundled` before `chown -R node:node /app /data`."
           ]
         }
       ]

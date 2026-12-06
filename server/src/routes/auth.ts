@@ -24,6 +24,7 @@ import {
   requireAuth,
 } from '../auth/middleware.js';
 import type { ServerConfig } from '../config.js';
+import { seedBundledDemoCampaign } from '../services/demoSeed.js';
 import { text, type Database } from '../db/sqlite.js';
 
 export interface AuthRouteOptions {
@@ -284,6 +285,19 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> = async (
     }
 
     setSessionCookie(reply, config, user);
+
+    // Issue #19: the very first GM gets the bundled Cyberpunk RED demo so a
+    // fresh friend-server lands on a playable campaign. Strictly non-fatal —
+    // registration has already succeeded and must still answer `201 { user }`
+    // whether the bundle is missing, corrupt or the import otherwise fails.
+    if (userCount === 0 && role === 'gm' && config.autoSeedDemo) {
+      try {
+        await seedBundledDemoCampaign(db, config, user.id, req.log);
+      } catch (error) {
+        req.log.warn({ err: error }, 'bundled demo campaign auto-seed failed');
+      }
+    }
+
     return reply.code(201).send({ user });
   });
 

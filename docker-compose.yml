@@ -12,6 +12,7 @@ services:
       DATA_DIR: /data
       SESSION_SECRET: "${SESSION_SECRET:-}"
       ALLOW_GM_SIGNUP: "${ALLOW_GM_SIGNUP:-false}"
+      AUTO_SEED_DEMO: "${AUTO_SEED_DEMO:-true}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-20}"
       TRUST_PROXY: "${TRUST_PROXY:-true}"

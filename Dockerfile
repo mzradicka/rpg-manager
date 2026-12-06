@@ -53,6 +53,12 @@ COPY --from=builder /app/shared/dist ./shared/dist
 COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/client/dist ./client/dist
 
+# Bundled Cyberpunk RED demo campaign (issue #19). The first-GM auto-seed and
+# POST /api/campaigns/seed-demo read server/bundled/cyberpunk-red-starter.zip
+# (BUNDLED_DEMO_PATH resolves here because repoRoot() is /app). It must land
+# BEFORE the chown below so the `node` runtime user can read it.
+COPY --from=builder /app/server/bundled ./server/bundled
+
 # Persistent volume: SQLite database, uploads and the auto-generated session
 # secret all live under DATA_DIR. The runtime runs as the `node` user, so it
 # must own the app tree (workspace symlinks) and the data directory.

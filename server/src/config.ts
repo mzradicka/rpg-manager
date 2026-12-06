@@ -37,6 +37,16 @@ export interface ServerConfig {
   trustProxy: boolean;
   /** Disable auth rate limiting. Defaults to `true` when `NODE_ENV=test`. */
   disableRateLimit: boolean;
+  /**
+   * Auto-import the bundled Cyberpunk RED demo campaign when the very first
+   * user registers as GM (issue #19). Defaults to `true` outside `test`.
+   */
+  autoSeedDemo: boolean;
+  /**
+   * Absolute path of the bundled demo campaign ZIP. Default
+   * `${repoRoot}/server/bundled/cyberpunk-red-starter.zip`.
+   */
+  bundledDemoPath: string;
 }
 
 export interface LoadConfigOptions extends Partial<ServerConfig> {
@@ -143,6 +153,20 @@ export function loadConfig(options: LoadConfigOptions = {}): ServerConfig {
     options.disableRateLimit !== undefined
       ? options.disableRateLimit
       : parseBool(env.DISABLE_RATE_LIMIT, defaultDisableRateLimit);
+  // Issue #19: ship friends a playable campaign out of the box, but never
+  // surprise the automated test suites with an implicit demo import.
+  const defaultAutoSeedDemo =
+    (env.NODE_ENV ?? process.env.NODE_ENV) !== 'test';
+  const autoSeedDemo =
+    options.autoSeedDemo !== undefined
+      ? options.autoSeedDemo
+      : parseBool(env.AUTO_SEED_DEMO, defaultAutoSeedDemo);
+  const bundledDemoPath = resolvePath(
+    options.bundledDemoPath ??
+      env.BUNDLED_DEMO_PATH ??
+      resolve(repoRoot(), 'server', 'bundled', 'cyberpunk-red-starter.zip'),
+    process.cwd(),
+  );
 
   const config: ServerConfig = {
     port: parsePort(env.PORT, options.port ?? 3000),
@@ -164,6 +188,8 @@ export function loadConfig(options: LoadConfigOptions = {}): ServerConfig {
     clientDistDir,
     trustProxy,
     disableRateLimit,
+    autoSeedDemo,
+    bundledDemoPath,
   };
 
   return config;

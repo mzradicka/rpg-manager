@@ -1,9 +1,10 @@
 /**
  * First-run field manual for the tactical workspace.
  *
- * The tutorial is intentionally system-agnostic: it teaches the shared toolset
- * (map controls, staging, fog, templates, display TV and AI) rather than any
- * particular RPG ruleset.
+ * The tutorial teaches the shared, system-agnostic toolset (map controls,
+ * staging, fog, templates, display TV and AI). Each step also carries an
+ * optional Cyberpunk RED walkthrough for the bundled "Redline at Kabuki Market"
+ * demo so new tables have concrete things to click.
  */
 
 import { useEffect, useState, type ReactNode } from 'react';
@@ -81,6 +82,8 @@ interface TutorialStep {
   icon: ReactNode;
   gm: string[];
   player: string[];
+  /** Concrete Cyberpunk RED demo guidance, tailored per role. */
+  walkthrough: { gm: string; player: string };
 }
 
 const STEPS: TutorialStep[] = [
@@ -93,13 +96,22 @@ const STEPS: TutorialStep[] = [
       'Zoom with the mouse wheel, the toolbar controls, or fit-to-scene.',
       'Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes fog, tokens, drawings and pins.',
       'Collapse either sidebar for a wider map and reopen it from the edge rail.',
+      'Demo: open Afterlife Alleyway Ambush inside Kabuki Sector (District); the parent breadcrumb above the map walks you back up.',
+      'The bottom Scene Filmstrip and the two map pins jump straight between the district and the ambush.',
     ],
     player: [
       'Select (V) inspects tokens; Pan (H) moves the viewport; Measure (M) checks range.',
       'Zoom with the mouse wheel or the toolbar controls.',
       'Collapse either sidebar to give the map more room.',
       'Ctrl+Z / Ctrl+Y undo and redo when map editing is enabled for players.',
+      'Demo: you start live in Afterlife Alleyway Ambush under Kabuki Sector (District); the breadcrumb above the map shows where you are.',
+      'Use the bottom Scene Filmstrip and the map pins to follow the scenes your GM has revealed.',
     ],
+    walkthrough: {
+      gm: 'Open Redline at Kabuki Market, expand Kabuki Sector (District), and select Afterlife Alleyway Ambush in the bottom Scene Filmstrip. Confirm Select (V), Pan (H) and Measure (M), then rewind a stray drag with Ctrl+Z / Ctrl+Y.',
+      player:
+        'Your table is live on Redline at Kabuki Market in Afterlife Alleyway Ambush, beneath the Kabuki Sector (District) breadcrumb. Pan with H, measure with M, and follow the Scene Filmstrip as your GM cues scenes.',
+    },
   },
   {
     id: 'staging',
@@ -109,12 +121,20 @@ const STEPS: TutorialStep[] = [
       'Privately prep scenes in the Scenes panel while players stay on the live scene.',
       'An amber STAGING VIEW marks a private scene; press Push Scene Live when it is ready.',
       'Players never see staged maps, fog changes, or tokens until you push live.',
+      'Demo: preview Kiroshi Sub-Basement Vault privately — the STAGING VIEW badge tells you players are still on the alleyway.',
+      'Click Push Scene Live only once the vault is framed; players snap over instantly and the staging view disappears.',
     ],
     player: [
       'You always see the live scene that your GM has pushed to the table.',
       'Your GM can privately stage scenes before revealing them.',
       'STAGING VIEW content is GM-only; the live scene updates appear automatically.',
+      'Demo: an amber STAGING VIEW notice belongs to the GM; your map only changes after Push Scene Live.',
     ],
+    walkthrough: {
+      gm: 'Select Kiroshi Sub-Basement Vault in the Scenes panel and confirm the STAGING VIEW badge. Frame the vault privately, then press Push Scene Live when you are ready to reveal it.',
+      player:
+        'Your GM stages scenes privately before the table sees them. An amber STAGING VIEW notice belongs to the GM; keep playing in the live alleyway until Push Scene Live updates your map.',
+    },
   },
   {
     id: 'fog',
@@ -125,12 +145,22 @@ const STEPS: TutorialStep[] = [
       'Drag characters directly from the Entities list onto the map to place tokens.',
       'Drag tokens on the grid to move them; snapping keeps movement aligned.',
       'Use the token quick bar or right-click actions for fast table updates.',
+      'Demo: in Afterlife Alleyway Ambush, reveal the loading bay fog to expose Chromejaw Razor to players and the Display TV.',
+      'Drag Brick or Vex "ZeroCool" from the Party list onto the 50px grid; snapping keeps them on the alleyway squares.',
+      'Ctrl+Z / Ctrl+Y rewinds or replays each fog and token change if a reveal goes too far.',
     ],
     player: [
       'Revealed fog shows the map; hidden areas remain under Fog of War.',
       'Your GM can drag characters from the Entities list straight onto the map.',
       'Drag your token on the grid to move; snaps keep movement aligned.',
+      'Demo: watch for Chromejaw Razor once the GM reveals the loading bay fog in Afterlife Alleyway Ambush.',
+      'Crew tokens like Brick and Vex "ZeroCool" arrive from the Party list and move along the 50px grid.',
     ],
+    walkthrough: {
+      gm: 'In Afterlife Alleyway Ambush, paint away the loading bay fog so Chromejaw Razor appears for the table, then drag Brick or Vex "ZeroCool" from Party onto the 50px grid. Undo and redo the reveal with Ctrl+Z / Ctrl+Y.',
+      player:
+        'When the loading bay fog lifts in Afterlife Alleyway Ambush, Chromejaw Razor is exposed. Move your crew token — Brick or Vex "ZeroCool" — along the 50px grid while your GM handles Ctrl+Z / Ctrl+Y.',
+    },
   },
   {
     id: 'templates',
@@ -140,12 +170,22 @@ const STEPS: TutorialStep[] = [
       'Customize any RPG ruleset with JSON Templates — no hardcoded system rules.',
       'Track inventory, resources and dice expressions directly on entity sheets.',
       'Set per-player visibility rules and keep private GM Notes hidden from players.',
+      'Demo: open Vex "ZeroCool" or Brick and read the Neon Streetrunner JSON Template — INT, REF, HP, Humanity and Cyberware update live.',
+      'Keep GM Notes and the Chromejaw Razor / Arasaka K-9 Unit sheets GM-only with per-player visibility.',
+      'Promote a friend to Co-GM in Settings so they can stage scenes and reveal fog beside you.',
     ],
     player: [
       'Sheets are driven by JSON Templates, so any RPG ruleset can be supported.',
       'Track inventory, resources and dice expressions on your character sheet.',
       'Per-player visibility controls what you can view or edit; GM Notes stay private.',
+      'Demo: open Vex "ZeroCool" or Brick to see the Neon Streetrunner sheet — INT, REF, HP, Humanity and Cyberware.',
+      'Ask your GM for edit access if a per-player visibility rule locks a field you need.',
     ],
+    walkthrough: {
+      gm: 'Open Vex "ZeroCool" or Brick to inspect the Neon Streetrunner template (INT / REF / HP / Humanity / Cyberware), tune per-player visibility and GM Notes, then promote a friend to Co-GM in Settings.',
+      player:
+        'Your Neon Streetrunner sheet for Vex "ZeroCool" or Brick tracks INT, REF, HP, Humanity and Cyberware. Per-player visibility may unlock some fields; GM Notes stay hidden.',
+    },
   },
   {
     id: 'display',
@@ -155,12 +195,20 @@ const STEPS: TutorialStep[] = [
       'Open /display/:campaignId?token=... on the TV for a clean read-only view.',
       'Use Sync Display Viewport to keep the TV framing aligned with your map.',
       'Connect a BYOK AI Co-GM assistant and export ZIP backups from campaign settings.',
+      'Demo: cast the Redline at Kabuki Market display link, then press Sync Display Viewport so the TV matches your alleyway framing.',
+      'Wire up your BYOK AI Co-GM for lore and improvisation help, then export a .zip backup before the next session.',
     ],
     player: [
       'The table TV opens /display/:campaignId?token=... in a clean read-only view.',
       'Your GM can Sync Display Viewport so the TV matches the table map.',
       'AI Co-GM settings and ZIP backups are managed by the GM.',
+      'Demo: the TV mirrors the live map through the display link — no login is needed on the display itself.',
     ],
+    walkthrough: {
+      gm: 'Cast /display/:campaignId?token=... to the table TV, press Sync Display Viewport, wire up your BYOK AI Co-GM, and export a .zip backup of Redline at Kabuki Market.',
+      player:
+        'The table TV mirrors the live map through /display/:campaignId?token=... in read-only mode. Your GM syncs the viewport and manages the BYOK AI Co-GM and .zip backups.',
+    },
   },
 ];
 
@@ -341,6 +389,16 @@ export function TutorialModal({
                 </li>
               ))}
             </ul>
+
+            {/* Cyberpunk RED demo: concrete, role-tailored next steps. */}
+            <div className="mt-2 border-l-2 border-gm/70 bg-gm-soft/50 px-2 py-1.5">
+              <div className="tactical-label text-gm/90">
+                &quot;Redline at Kabuki Market&quot; Walkthrough
+              </div>
+              <p className="mt-1 text-[11.5px] leading-snug text-ink-dim">
+                {step.walkthrough[role]}
+              </p>
+            </div>
 
             {step.id === 'staging' ? (
               <div className="mt-2 flex flex-wrap items-center gap-1.5 border border-line bg-surface px-2 py-1.5">

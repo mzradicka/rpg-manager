@@ -367,6 +367,11 @@ export const campaignsApi = {
     return jsonRequest<CampaignResponse>('/campaigns', 'POST', input);
   },
 
+  /** Instantiate a fresh copy of the bundled Cyberpunk RED demo campaign. */
+  seedDemo(): Promise<CampaignResponse> {
+    return jsonRequest<CampaignResponse>('/campaigns/seed-demo', 'POST');
+  },
+
   join(input: string | { inviteCode: string }): Promise<CampaignResponse> {
     const inviteCode =
       typeof input === 'string' ? input : input.inviteCode;

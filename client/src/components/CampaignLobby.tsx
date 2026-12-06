@@ -20,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   Shield,
+  Sparkles,
   Trash2,
   Upload,
   User,
@@ -47,6 +48,8 @@ export interface CampaignLobbyProps {
   ) => Promise<unknown> | void;
   onJoinCampaign?: (inviteCode: string) => Promise<unknown> | void;
   onImportCampaign?: (file: File) => Promise<unknown> | void;
+  /** Seeds the bundled Cyberpunk RED demo. Defaults to `campaignsApi.seedDemo`. */
+  onSeedDemo?: () => Promise<unknown> | void;
   onRefresh?: () => Promise<unknown> | void;
   /**
    * Deletes a GM-owned campaign. Omitting it falls back to
@@ -94,6 +97,7 @@ export function CampaignLobby({
   onCreateCampaign,
   onJoinCampaign,
   onImportCampaign,
+  onSeedDemo,
   onRefresh,
   onDeleteCampaign,
 }: CampaignLobbyProps) {
@@ -144,8 +148,9 @@ export function CampaignLobby({
   const [joinCode, setJoinCode] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<
-    'create' | 'join' | 'import' | null
+    'create' | 'join' | 'import' | 'seed' | null
   >(null);
+  const [seedStatus, setSeedStatus] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   /** Campaign id whose destructive confirm step is expanded. */
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
@@ -228,6 +233,25 @@ export function CampaignLobby({
     } finally {
       setBusyAction(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  async function handleSeedDemo() {
+    setActionError(null);
+    setSeedStatus(null);
+    setBusyAction('seed');
+    try {
+      if (onSeedDemo) {
+        await onSeedDemo();
+      } else {
+        await campaignsApi.seedDemo();
+      }
+      setSeedStatus('Loaded "Redline at Kabuki Market" demo campaign.');
+      await refresh();
+    } catch (caught) {
+      setActionError(messageOf(caught));
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -462,6 +486,27 @@ export function CampaignLobby({
                       disabled={busyAction === 'import'}
                     />
                   </label>
+                  {canManage ? (
+                    <button
+                      type="button"
+                      className="tactical-btn rounded-full"
+                      onClick={() => void handleSeedDemo()}
+                      disabled={busyAction === 'seed'}
+                    >
+                      {busyAction === 'seed' ? (
+                        <Loader2
+                          size={12}
+                          className="animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Sparkles size={12} aria-hidden="true" />
+                      )}
+                      {busyAction === 'seed'
+                        ? 'Loading Demo…'
+                        : 'Load Cyberpunk RED Demo'}
+                    </button>
+                  ) : null}
                   <button
                     type="submit"
                     className="tactical-btn tactical-btn-gm rounded-full px-5"
@@ -480,6 +525,15 @@ export function CampaignLobby({
                   </button>
                 </div>
               </form>
+              {seedStatus ? (
+                <p
+                  role="status"
+                  className="mt-3 flex items-start gap-2 rounded-xl border border-success/40 bg-success/10 px-3.5 py-2.5 text-xs text-success"
+                >
+                  <Check size={14} className="mt-0.5 shrink-0" />
+                  <span>{seedStatus}</span>
+                </p>
+              ) : null}
             </section>
           ) : null}
 

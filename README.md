@@ -82,7 +82,7 @@ docker compose up -d --build    # rebuild and restart after an update
 
 Campaign data is persisted in the host directory `./data`, which is bind-mounted to `/data` inside the container. Back up that directory (or use the in-app ZIP export) before upgrades.
 
-> **First user:** the very first registered account is always allowed to choose the `gm` role. Subsequent GM registrations require `ALLOW_GM_SIGNUP=true`.
+> **First user:** the very first registered account is always allowed to choose the `gm` role. Subsequent GM registrations require `ALLOW_GM_SIGNUP=true`. With `AUTO_SEED_DEMO=true` (the default) that first GM registration also auto-imports the bundled **"Redline at Kabuki Market"** Cyberpunk RED demo campaign.
 
 ### Environment Variables
 
@@ -93,6 +93,7 @@ PORT=3000
 DATA_DIR=./data
 SESSION_SECRET=
 ALLOW_GM_SIGNUP=false
+AUTO_SEED_DEMO=true
 COOKIE_SECURE=false
 MAX_UPLOAD_MB=20
 TRUST_PROXY=true
@@ -105,12 +106,63 @@ DISABLE_RATE_LIMIT=false
 | `DATA_DIR` | `./data` locally, `/data` in Docker | Directory for `rpg-manager.db`, `uploads/` and the auto-generated `.session-secret`. Must be writable by the process. |
 | `SESSION_SECRET` | *(auto-generated)* | HMAC secret used to sign session cookies. Leave blank to generate and persist one in `DATA_DIR/.session-secret`. Set a long random value if you manage secrets externally; changing it logs everyone out. |
 | `ALLOW_GM_SIGNUP` | `false` | Set to `true` to allow additional users to register as GM. The first account is always allowed. |
+| `AUTO_SEED_DEMO` | `true` | Auto-import the bundled **"Redline at Kabuki Market"** Cyberpunk RED starter campaign when the very first user registers as GM. Set to `false` to start with an empty library; GMs can still load a fresh copy on demand via the **Load Cyberpunk RED Demo** lobby button or `POST /api/campaigns/seed-demo`. |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving over HTTPS so session cookies carry the `Secure` flag. Recommended behind a TLS reverse proxy. |
 | `MAX_UPLOAD_MB` | `20` | Maximum size of a single uploaded image, in megabytes. |
 | `TRUST_PROXY` | `true` | Trust `X-Forwarded-*` headers from a reverse proxy so auth rate limiting sees real client IPs. |
 | `DISABLE_RATE_LIMIT` | `false` | Set to `true` to disable `/api/auth/login` and `/api/auth/register` sliding-window IP rate limiting (`10` attempts / `15m`). |
 
-Advanced variables supported by the server but not required in `.env`: `HOST` (bind address, default `0.0.0.0`) and `CLIENT_DIST_DIR` (path to the built SPA, default `client/dist`).
+Advanced variables supported by the server but not required in `.env`: `HOST` (bind address, default `0.0.0.0`), `CLIENT_DIST_DIR` (path to the built SPA, default `client/dist`) and `BUNDLED_DEMO_PATH` (demo archive to seed, default `server/bundled/cyberpunk-red-starter.zip` — inside the Docker image that resolves to `/app/server/bundled/cyberpunk-red-starter.zip`).
+
+---
+
+## Deploy on Your Friend's Server
+
+Hosting game night from a friend's box? `rpg-manager` is a **single Docker image with no external services** — the SQLite database, uploads and even the bundled **"Redline at Kabuki Market"** Cyberpunk RED starter campaign are all contained in this repository. Any Linux host with Docker Engine 24+ and the Compose v2 plugin is enough.
+
+### 1. Copy the code to the host
+
+Clone the repository directly on their machine:
+
+```bash
+git clone <your-fork-url> rpg-manager
+```
+
+…or push your own working copy over (the demo ZIP under `server/bundled/` is committed, so there is nothing extra to fetch):
+
+```bash
+rsync -a --exclude node_modules --exclude data --exclude .git \
+  rpg-manager/ user@friend-host:~/rpg-manager/
+```
+
+### 2. Build and start
+
+```bash
+cd rpg-manager
+cp .env.example .env      # optional — the defaults are sensible
+docker compose up -d --build
+```
+
+The session secret is auto-generated and persisted under `./data`, and the whole app — API, WebSockets and the SPA — is now live on port `3000`.
+
+### 3. Let everyone reach it
+
+- **Same network (LAN):** point the group at `http://<host-ip>:3000` (find the address on the host with `hostname -I`). No configuration needed.
+- **Remote players (Tailscale):** install [Tailscale](https://tailscale.com) on the host and every client, then use the host's Tailscale IP, e.g. `http://100.x.y.z:3000`. The server stays invisible to the public internet — no port forwarding.
+- **Public HTTPS (reverse proxy):** put a TLS-terminating proxy (Caddy, nginx, Traefik) in front of `localhost:3000`, keep `TRUST_PROXY=true`, set `COOKIE_SECURE=true` in `.env` and apply with `docker compose up -d`.
+
+### 4. Register the first GM
+
+Open the app in a browser and **Register** the very first account with the **GM** role. Because `AUTO_SEED_DEMO=true` by default, the bundled **"Redline at Kabuki Market"** campaign imports automatically at that moment: three linked scenes (the Kabuki world map, the Afterlife Alleyway ambush and the GM-only Kiroshi Sub-Basement Vault), four crew members with Cyberpunk RED-style sheets, two threats, placed tokens, fog of war, map pins and a pre-filled round-1 turn tracker. Set `AUTO_SEED_DEMO=false` to start empty — any GM can still pull a fresh copy later via **Load Cyberpunk RED Demo** in the campaign lobby.
+
+### 5. Walk the Table Tutorial
+
+The **Table Tutorial** opens automatically the first time you enter a campaign workspace, and the header **Tutorial** button (`?`) reopens it at any time. Its role-aware tabs walk you through the seeded campaign step by step: revealing the alleyway fog to expose Chromejaw Razor, opening the crew sheets, running the turn tracker and casting the published scene to the big screen at `/display/:campaignId`.
+
+### 6. Bring the rest of the table in
+
+- **Players:** press **Copy invite code** in the campaign workspace header and send the 8-character code to your group. They register with the **Player** role and join with that code from the lobby.
+- **Co-GM:** open **Campaign settings → Members** and press **Make Co-GM** beside a trusted account so a friend can stage scenes, reveal fog and drive the table display with you (the campaign owner cannot be demoted). Self-service GM sign-ups are also possible with `ALLOW_GM_SIGNUP=true`, or from the host with `docker compose exec rpg-manager node server/dist/cli.js promote <username>`.
 
 ---
 

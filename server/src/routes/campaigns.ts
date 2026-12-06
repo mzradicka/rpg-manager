@@ -31,6 +31,8 @@ import {
   type AuthedRequest,
 } from '../auth/middleware.js';
 import { campaignUploadDir, type ServerConfig } from '../config.js';
+import { seedBundledDemoCampaign } from '../services/demoSeed.js';
+import { ExportImportError } from '../services/exportImport.js';
 import {
   DEFAULT_CAMPAIGN_SETTINGS,
   DEFAULT_FOG_STATE,
@@ -403,6 +405,38 @@ export const campaignRoutes: FastifyPluginAsync<CampaignRouteOptions> = async (
     const role = getCampaignMemberRole(db, id, user.id);
     return { campaign: mapCampaign(db, row, role) };
   });
+
+  // Issue #19: any GM can instantiate a fresh copy of the bundled
+  // "Redline at Kabuki Market" demo campaign on demand.
+  app.post(
+    '/api/campaigns/seed-demo',
+    { preHandler: requireGmUser(db, secret) },
+    async (req, reply) => {
+      const user = (req as AuthedRequest).authUser;
+      try {
+        const campaign = await seedBundledDemoCampaign(
+          db,
+          config,
+          user.id,
+          req.log,
+        );
+        if (!campaign) {
+          return fail(
+            reply,
+            404,
+            'demo_unavailable',
+            'The bundled demo campaign is not available on this server',
+          );
+        }
+        return reply.code(201).send({ campaign });
+      } catch (error) {
+        if (error instanceof ExportImportError) {
+          return fail(reply, error.status, error.code, error.message);
+        }
+        throw error;
+      }
+    },
+  );
 
   app.get(
     '/api/campaigns/:id',

@@ -17,7 +17,10 @@
     "scene-filmstrip",
     "admin-cli",
     "account",
-    "members"
+    "members",
+    "cyberpunk-red",
+    "friend-server",
+    "walkthrough"
   ],
   "summary": "Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.",
   "sections": [
@@ -306,6 +309,19 @@
             "**Promoting GMs or Resetting Passwords**: Run `npm run admin -- promote <username>` (or `create-gm`, `reset-password`, `list-users`) against your host `DATA_DIR`.",
             "**Changing Password**: Click **Change password** in the Lobby header or Workspace dock to update your account password.",
             "**Managing Co-GMs & Deleting Campaigns**: Open **Campaign Settings** to promote a member to **Co-GM**, remove players, or permanently delete a campaign in the **Danger Zone** (or from Campaign Lobby cards)."
+          ]
+        }
+      ]
+    },
+    {
+      "heading": "Deploying for Friends & Playing Redline at Kabuki Market",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "**Friend-Server Docker Deploy**: Copy/clone the repo to the host, run `docker compose up -d --build`, and open port `3000` (or serve behind HTTPS/Tailscale).",
+            "**Auto-Loaded Cyberpunk RED Starter**: Registering the first GM automatically imports **Redline at Kabuki Market** (Kabuki Sector district map, Afterlife Alleyway Ambush, hidden Kiroshi Sub-Basement Vault, 4 crew + 2 threats on `Neon Streetrunner` templates). Re-import anytime via **Load Cyberpunk RED Demo** in the lobby.",
+            "**Guided Table Tutorial**: Open **Tutorial** (`?`) to follow each step directly on *Redline at Kabuki Market*."
           ]
         }
       ]
