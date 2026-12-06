@@ -18,13 +18,20 @@
  * All live state flows through `useCampaignSocket` — the server is the only
  * author of `state:snapshot` / `scene:updated` frames, so hidden scenes,
  * fogged tokens and GM notes can never leak into this projection. Modals
- * (entity sheet, template editor, visibility, campaign settings, AI
- * provider) are wired here and perform their own REST mutations; the WS hub
- * mirrors the result to every connected client.
+ * (entity sheet, template editor, visibility, campaign settings, account,
+ * AI provider) are wired here and perform their own REST mutations; the WS
+ * hub mirrors the result to every connected client.
+ *
+ * Resilience (issue #17): a `campaignsApi.get` probe guards the socket
+ * handshake (`401` -> `auth.refresh()`, `403`/`404` -> glass recovery card),
+ * a crashed `<MapStage />` is contained by an `ErrorBoundary` that resets
+ * on scene switches, and a lost link surfaces a glass banner with a manual
+ * `Reconnect` while the hook's own backoff retries run.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronRight,
@@ -32,6 +39,7 @@ import {
   Eye,
   FileText,
   HelpCircle,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
@@ -46,9 +54,11 @@ import {
   Sparkles,
   Trash2,
   Unlock,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type {
+  CampaignMemberDTO,
   CreateDrawingInput,
   DrawingDTO,
   EntityDTO,
@@ -57,6 +67,7 @@ import type {
   FogState,
   MapPinDTO,
   PinLinkType,
+  ProjectedCampaignState,
   SceneDetailDTO,
   SceneSummaryDTO,
   TokenDTO,
@@ -66,12 +77,20 @@ import type {
   VisibilityMode,
   VisibilityTargetType,
 } from '@rpg-manager/shared';
-import { assetsApi, scenesApi, type CreateSceneInput } from '../api/client';
+import {
+  assetsApi,
+  campaignsApi,
+  isApiError,
+  scenesApi,
+  type CreateSceneInput,
+} from '../api/client';
 import { resolveEntityIconId } from '../assets/tokenIcons';
+import { AccountModal } from '../components/AccountModal';
 import { AiAssistantPanel } from '../components/AiAssistantPanel';
 import { AiSettingsModal } from '../components/AiSettingsModal';
 import { CampaignSettingsModal } from '../components/CampaignSettingsModal';
 import { DiceRollerPopover } from '../components/DiceRollerPopover';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { LayoutShell, type ConnectionStatus } from '../components/LayoutShell';
 import { TurnTrackerPanel } from '../components/TurnTrackerPanel';
 import { EntityListPanel } from '../components/entities/EntityListPanel';
@@ -281,6 +300,24 @@ function gridBadgeFor(grid: SceneDetailDTO['grid']): string {
   return `${shape} ${grid.cellSize}px`;
 }
 
+/**
+ * Friendly message for the glass recovery card shown when the initial
+ * campaign probe fails (`403` / `404` / network) with no live projection.
+ */
+function probeErrorMessage(error: unknown): string {
+  if (isApiError(error)) {
+    if (error.status === 403) {
+      return 'You do not have access to this campaign.';
+    }
+    if (error.status === 404) {
+      return 'Campaign not found — it may have been deleted.';
+    }
+    return error.message;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return 'The campaign could not be loaded. Check your connection and retry.';
+}
+
 export function CampaignWorkspace({
   campaignId,
   onBackToLobby,
@@ -288,7 +325,36 @@ export function CampaignWorkspace({
   const auth = useAuth();
   const user = auth.user;
 
-  const socket = useCampaignSocket({ campaignId });
+  /* -- session probe & roster override -------------------------------------
+   *
+   * One `campaignsApi.get` probe guards the socket handshake on every
+   * campaign / load attempt. `401` hands recovery to `auth.refresh()`; other
+   * failures surface the glass recovery card below — but only while no live
+   * projection exists, so the socket (not HTTP) stays the source of truth.
+   */
+
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [authFailed, setAuthFailed] = useState(false);
+  /** Opens the account (change password) modal from the pill dock. */
+  const [accountOpen, setAccountOpen] = useState(false);
+  /**
+   * Fresh REST roster for the settings modal after member mutations; the
+   * next WS `state:snapshot` clears it and takes over as the authority.
+   */
+  const [membersOverride, setMembersOverride] = useState<
+    CampaignMemberDTO[] | null
+  >(null);
+
+  /** Latest WS projection, read by the probe without re-triggering it. */
+  const stateRef = useRef<ProjectedCampaignState | null>(null);
+  /** Latest `auth.refresh`, read by the probe without re-triggering it. */
+  const authRefreshRef = useRef(auth.refresh);
+
+  const socket = useCampaignSocket({
+    campaignId,
+    enabled: !authFailed && !loadError,
+  });
   const { status, state, viewedScene, lastError } = socket;
 
   const isGm = state?.viewerRole === 'gm';
@@ -297,6 +363,52 @@ export function CampaignWorkspace({
   const members = state?.members ?? [];
   const activeSceneId = state?.activeSceneId ?? campaign?.activeSceneId ?? null;
   const tracker = campaign?.turnTracker ?? EMPTY_TRACKER;
+
+  // Keep the refresh callback current without ever re-running the probe.
+  useEffect(() => {
+    authRefreshRef.current = auth.refresh;
+  }, [auth.refresh]);
+
+  // A fresh server projection is authoritative: stale HTTP errors and REST
+  // roster overrides are dropped so the socket remains the single source of
+  // truth for campaign state and members.
+  useEffect(() => {
+    stateRef.current = state;
+    if (state) {
+      setLoadError(null);
+      setMembersOverride(null);
+    }
+  }, [state]);
+
+  /**
+   * Session & access probe. `401` flips `authFailed` (parking the socket)
+   * and defers to `auth.refresh()` — the provider reroutes to the sign-in
+   * screen once the session is really gone. `403` / `404` / network failures
+   * only matter while no live projection exists: socket-driven harnesses
+   * that never mock HTTP must stay green.
+   */
+  useEffect(() => {
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        await campaignsApi.get(campaignId);
+        if (!cancelled) setAuthFailed(false);
+      } catch (caught) {
+        if (cancelled) return;
+        if (isApiError(caught) && caught.status === 401) {
+          setAuthFailed(true);
+          void authRefreshRef.current();
+          return;
+        }
+        if (!stateRef.current) setLoadError(probeErrorMessage(caught));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [campaignId, loadAttempt]);
 
   /* -- undo/redo stack (reset whenever the campaign table changes) -------- */
   const {
@@ -833,6 +945,7 @@ export function CampaignWorkspace({
     settingsOpen ||
     templatesOpen ||
     aiSettingsOpen ||
+    accountOpen ||
     tutorialOpen ||
     sheet !== null ||
     visibility !== null;
@@ -930,9 +1043,32 @@ export function CampaignWorkspace({
 
   const statusMeta = STATUS_META[status];
 
+  /** True once the live link is down with a loaded campaign (banner state). */
+  const linkDown =
+    campaign != null && (status === 'disconnected' || status === 'error');
+
   const handleLogout = useCallback(() => {
     void auth.logout().then(() => onBackToLobby());
   }, [auth, onBackToLobby]);
+
+  /**
+   * Settings-modal member mutation: refetch the roster over REST so the
+   * table updates immediately; the next WS `state:snapshot` (broadcast by
+   * the server right after the mutation) clears the override and takes over.
+   */
+  const handleMembersChanged = useCallback(() => {
+    void campaignsApi
+      .get(campaignId)
+      .then(({ members: fresh }) => setMembersOverride(fresh))
+      .catch(() => undefined);
+  }, [campaignId]);
+
+  /** Recovery-card Retry: drop the stale error, re-probe, re-open the link. */
+  const handleRetryLoad = useCallback(() => {
+    setLoadError(null);
+    setLoadAttempt((attempt) => attempt + 1);
+    socket.reconnect();
+  }, [socket]);
 
   const openTemplates = useCallback((template: EntityTemplateDTO | null) => {
     setTemplateEdit(template);
@@ -968,49 +1104,138 @@ export function CampaignWorkspace({
         ref={stagePaneRef}
         className="relative h-screen w-screen overflow-hidden bg-[#07090d]"
       >
-        <MapStage
-          scene={displayScene}
-          isGm={isGm}
-          currentUserId={user?.id ?? null}
-          tool={tool}
-          drawColor={drawColor}
-          strokeWidth={strokeWidth}
-          fogBrushRadius={fogBrushRadius}
-          selectedTokenId={selectedTokenId}
-          fitViewSignal={fitViewSignal}
-          measureUnitLabel={measureUnitLabel}
-          measureUnitsPerCell={measureUnitsPerCell}
-          finishFogPolySignal={finishFogPolySignal}
-          cancelFogPolySignal={cancelFogPolySignal}
-          onFogPolyStateChange={setActiveFogPoly}
-          onViewportChange={(view) => {
-            viewportRef.current = view;
-          }}
-          onSelectToken={(token) => setSelectedTokenId(token?.id ?? null)}
-          onMoveToken={handleMoveToken}
-          onDropEntity={isGm ? handleDropEntity : undefined}
-          onDoubleClickToken={openTokenSheet}
-          onAddDrawing={handleAddDrawing}
-          onDeleteDrawing={handleDeleteDrawing}
-          onPlacePin={openPinDraft}
-          onFogOperation={handleFogOperation}
-          onOpenPinScene={(pin) => {
-            if (pin.targetSceneId) openScene(pin.targetSceneId);
-          }}
-          onOpenPinEntity={openEntityForPin}
-          onEditPin={(pin) =>
-            isGm &&
-            setVisibility({
-              targetType: 'map_pin',
-              targetId: pin.id,
-              targetLabel: pin.label,
-            })
-          }
-          rightInsetPx={rightDrawerOpen ? 324 : 0}
-          defaultMinimapCollapsed
-        />
+        <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
+          <ErrorBoundary
+            title="Map stage error"
+            resetKey={displayScene?.id ?? campaignId}
+          >
+            <MapStage
+              scene={displayScene}
+              isGm={isGm}
+              currentUserId={user?.id ?? null}
+              tool={tool}
+              drawColor={drawColor}
+              strokeWidth={strokeWidth}
+              fogBrushRadius={fogBrushRadius}
+              selectedTokenId={selectedTokenId}
+              fitViewSignal={fitViewSignal}
+              measureUnitLabel={measureUnitLabel}
+              measureUnitsPerCell={measureUnitsPerCell}
+              finishFogPolySignal={finishFogPolySignal}
+              cancelFogPolySignal={cancelFogPolySignal}
+              onFogPolyStateChange={setActiveFogPoly}
+              onViewportChange={(view) => {
+                viewportRef.current = view;
+              }}
+              onSelectToken={(token) => setSelectedTokenId(token?.id ?? null)}
+              onMoveToken={handleMoveToken}
+              onDropEntity={isGm ? handleDropEntity : undefined}
+              onDoubleClickToken={openTokenSheet}
+              onAddDrawing={handleAddDrawing}
+              onDeleteDrawing={handleDeleteDrawing}
+              onPlacePin={openPinDraft}
+              onFogOperation={handleFogOperation}
+              onOpenPinScene={(pin) => {
+                if (pin.targetSceneId) openScene(pin.targetSceneId);
+              }}
+              onOpenPinEntity={openEntityForPin}
+              onEditPin={(pin) =>
+                isGm &&
+                setVisibility({
+                  targetType: 'map_pin',
+                  targetId: pin.id,
+                  targetLabel: pin.label,
+                })
+              }
+              rightInsetPx={rightDrawerOpen ? 324 : 0}
+              defaultMinimapCollapsed
+            />
+          </ErrorBoundary>
+        </div>
 
-        {lastError ? (
+        {/* -- Glass recovery card: HTTP probe failed with no live state ----- */}
+        {!campaign && loadError ? (
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 p-4">
+            <div
+              role="alert"
+              aria-labelledby="workspace-load-error-heading"
+              className="glass-surface-strong mx-auto flex w-full max-w-md flex-col gap-3 rounded-2xl p-5 text-left"
+            >
+              <div className="flex items-start gap-3">
+                <AlertTriangle
+                  size={18}
+                  className="mt-0.5 shrink-0 text-danger"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <h2
+                    id="workspace-load-error-heading"
+                    className="text-base font-semibold tracking-tight"
+                  >
+                    Campaign unavailable
+                  </h2>
+                  <p className="mt-1 text-[12px] leading-relaxed text-ink-dim">
+                    {loadError}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  className="tactical-btn"
+                  onClick={handleRetryLoad}
+                >
+                  <RotateCw size={12} aria-hidden="true" />
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  className="tactical-btn tactical-btn-ghost"
+                  onClick={onBackToLobby}
+                >
+                  <ArrowLeft size={12} aria-hidden="true" />
+                  Back to Lobby
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {linkDown ? (
+          <div
+            role="status"
+            data-testid="connection-banner"
+            aria-label={`Connection lost: ${statusMeta.label}`}
+            title={`Live sync is down — ${statusMeta.label.toLowerCase()}`}
+            className="glass-surface absolute top-[78px] left-1/2 z-40 flex max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 overflow-x-auto scrollbar-none rounded-full border-warning/40 px-3.5 py-1.5 text-[11px] whitespace-nowrap"
+          >
+            <WifiOff
+              size={12}
+              className="shrink-0 text-warning"
+              aria-hidden="true"
+            />
+            <span className="shrink-0 font-semibold text-warning">
+              {statusMeta.label}
+            </span>
+            <span className="hidden md:inline shrink-0 text-ink-dim">
+              Live sync is down — the map may be stale.
+            </span>
+            {lastError ? (
+              <span className="max-w-[260px] shrink truncate font-mono text-[10px] text-danger">
+                {lastError}
+              </span>
+            ) : null}
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 shrink-0 px-2 py-0.5 text-[11px]"
+              title="Reconnect live sync"
+              onClick={socket.reconnect}
+            >
+              <RotateCw size={11} aria-hidden="true" />
+              Reconnect
+            </button>
+          </div>
+        ) : lastError ? (
           <div
             role="alert"
             className="glass-surface absolute top-[78px] left-1/2 z-40 -translate-x-1/2 rounded-full border-danger/40 px-3.5 py-1.5 font-mono text-[10px] text-danger whitespace-nowrap"
@@ -1020,7 +1245,7 @@ export function CampaignWorkspace({
         ) : null}
 
         {/* -- Top Floating Pill Dock ------------------------------------------ */}
-        <div className="glass-surface absolute top-[18px] left-1/2 z-30 flex h-12 max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full px-2.5 whitespace-nowrap">
+        <div className="glass-surface absolute top-[18px] left-1/2 z-30 flex h-12 max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 overflow-x-auto scrollbar-none rounded-full px-2.5 whitespace-nowrap">
           {/* Back to the campaign lobby. */}
           <button
             type="button"
@@ -1133,7 +1358,7 @@ export function CampaignWorkspace({
               }}
             >
               <MonitorPlay size={13} aria-hidden="true" />
-              <span className="hidden lg:inline">Cast TV</span>
+              <span className="hidden xl:inline">Cast TV</span>
             </button>
           ) : null}
 
@@ -1163,7 +1388,7 @@ export function CampaignWorkspace({
               ) : (
                 <Copy size={13} aria-hidden="true" />
               )}
-              <span className="hidden md:inline">
+              <span className="hidden xl:inline">
                 {inviteCopied ? 'Copied' : 'Invite'}
               </span>
             </button>
@@ -1176,7 +1401,7 @@ export function CampaignWorkspace({
             onClick={() => setAiSettingsOpen(true)}
           >
             <Sparkles size={13} aria-hidden="true" />
-            <span className="hidden md:inline">AI</span>
+            <span className="hidden xl:inline">AI</span>
           </button>
           {campaign ? (
             <button
@@ -1187,7 +1412,7 @@ export function CampaignWorkspace({
               onClick={() => setSettingsOpen(true)}
             >
               <Settings size={13} aria-hidden="true" />
-              <span className="hidden md:inline">Settings</span>
+              <span className="hidden xl:inline">Settings</span>
             </button>
           ) : null}
           {isGm ? (
@@ -1199,7 +1424,7 @@ export function CampaignWorkspace({
               onClick={() => openTemplates(null)}
             >
               <Layers size={13} aria-hidden="true" />
-              <span className="hidden md:inline">Templates</span>
+              <span className="hidden xl:inline">Templates</span>
             </button>
           ) : null}
           <button
@@ -1210,7 +1435,17 @@ export function CampaignWorkspace({
             onClick={() => setTutorialOpen(true)}
           >
             <HelpCircle size={13} aria-hidden="true" />
-            <span className="hidden md:inline">Tutorial</span>
+            <span className="hidden xl:inline">Tutorial</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Change password"
+            title="Change password"
+            className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
+            onClick={() => setAccountOpen(true)}
+          >
+            <KeyRound size={13} aria-hidden="true" />
+            <span className="hidden xl:inline">Change password</span>
           </button>
           <button
             type="button"
@@ -1220,7 +1455,7 @@ export function CampaignWorkspace({
             onClick={handleLogout}
           >
             <LogOut size={13} aria-hidden="true" />
-            <span className="hidden md:inline">Sign out</span>
+            <span className="hidden xl:inline">Sign out</span>
           </button>
         </div>
 
@@ -1699,7 +1934,7 @@ export function CampaignWorkspace({
           <nav
             data-testid="scene-filmstrip"
             aria-label="Scene filmstrip"
-            className="glass-surface absolute bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-520px)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+            className="glass-surface absolute bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-340px)] md:max-w-[calc(100vw-400px)] xl:max-w-[min(900px,calc(100vw-480px))] -translate-x-1/2 items-center gap-1.5 overflow-x-auto scrollbar-none rounded-2xl p-1.5"
           >
             {filmstripScenes.map((scene) => {
               const live = scene.id === activeSceneId;
@@ -1812,6 +2047,10 @@ export function CampaignWorkspace({
         <CampaignSettingsModal
           campaign={campaign}
           isGm={isGm}
+          members={membersOverride ?? members}
+          currentUserId={user?.id}
+          onMembersChanged={handleMembersChanged}
+          onDeleted={onBackToLobby}
           onClose={() => setSettingsOpen(false)}
           onUpdated={() => undefined}
           onOpenAiSettings={() => setAiSettingsOpen(true)}
@@ -1831,6 +2070,14 @@ export function CampaignWorkspace({
         defaultRole={isGm ? 'gm' : 'player'}
         onClose={() => setTutorialOpen(false)}
       />
+
+      {user ? (
+        <AccountModal
+          isOpen={accountOpen}
+          user={user}
+          onClose={() => setAccountOpen(false)}
+        />
+      ) : null}
     </LayoutShell>
   );
 }

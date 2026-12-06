@@ -14,3 +14,5 @@ services:
       ALLOW_GM_SIGNUP: "${ALLOW_GM_SIGNUP:-false}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-20}"
+      TRUST_PROXY: "${TRUST_PROXY:-true}"
+      DISABLE_RATE_LIMIT: "${DISABLE_RATE_LIMIT:-false}"

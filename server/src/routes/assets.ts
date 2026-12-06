@@ -6,7 +6,7 @@
  */
 
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, unlink } from 'node:fs/promises';
+import { mkdir, open, unlink } from 'node:fs/promises';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import type { AssetDTO } from '@rpg-manager/shared';
@@ -48,6 +48,69 @@ function fail(
 
 function normalizeMime(raw: string | undefined): string {
   return (raw ?? '').split(';')[0].trim().toLowerCase();
+}
+
+function matchesPrefix(header: Uint8Array, prefix: Uint8Array): boolean {
+  if (header.length < prefix.length) return false;
+  for (let i = 0; i < prefix.length; i += 1) {
+    if (header[i] !== prefix[i]) return false;
+  }
+  return true;
+}
+
+const ASCII = (literal: string): Uint8Array =>
+  Uint8Array.from(Buffer.from(literal, 'latin1'));
+
+const PNG_MAGIC = Uint8Array.from([0x89, 0x50, 0x4e, 0x47]); // \x89PNG
+const JPEG_MAGIC = Uint8Array.from([0xff, 0xd8, 0xff]); // SOI + marker start
+const GIF87A_MAGIC = ASCII('GIF87a');
+const GIF89A_MAGIC = ASCII('GIF89a');
+const RIFF_MAGIC = ASCII('RIFF');
+const WEBP_MAGIC = ASCII('WEBP');
+
+/**
+ * Magic-byte verification (spec 7.4 / #16): the declared MIME type is only a
+ * claim; the first bytes of the stored file must actually match the format.
+ *
+ *  - PNG:  `89 50 4E 47`
+ *  - JPEG: `FF D8 FF`
+ *  - GIF:  `GIF87a` / `GIF89a`
+ *  - WEBP: `RIFF????WEBP` (bytes 0-3 and 8-11)
+ */
+export function hasValidImageSignature(
+  mime: string,
+  header: Uint8Array,
+): boolean {
+  switch (mime) {
+    case 'image/png':
+      return matchesPrefix(header, PNG_MAGIC);
+    case 'image/jpeg':
+      return matchesPrefix(header, JPEG_MAGIC);
+    case 'image/gif':
+      return (
+        matchesPrefix(header, GIF87A_MAGIC) || matchesPrefix(header, GIF89A_MAGIC)
+      );
+    case 'image/webp':
+      return (
+        matchesPrefix(header, RIFF_MAGIC) &&
+        header.length >= 12 &&
+        matchesPrefix(header.subarray(8), WEBP_MAGIC)
+      );
+    default:
+      return false;
+  }
+}
+
+/** Reads up to `bytes` from the start of `path`; always closes the handle. */
+async function readFileHeader(path: string, bytes: number): Promise<Uint8Array> {
+  const handle = await open(path, 'r');
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Audit-only display name; never used to build a filesystem path. */
@@ -240,6 +303,27 @@ export const assetRoutes: FastifyPluginAsync<AssetRouteOptions> = async (
         return fail(reply, 400, 'empty_file', 'Uploaded file is empty');
       }
 
+      // Magic-byte verification (#16): reject files whose bytes do not match
+      // the claimed MIME type before a DB row exists, and remove the file.
+      let header: Uint8Array;
+      try {
+        header = await readFileHeader(targetPath, 16);
+      } catch (error) {
+        req.log?.error({ err: error }, 'asset signature read failed');
+        await unlink(targetPath).catch(() => undefined);
+        return fail(reply, 500, 'upload_failed', 'Upload could not be stored');
+      }
+
+      if (!hasValidImageSignature(mime, header)) {
+        await unlink(targetPath).catch(() => undefined);
+        return fail(
+          reply,
+          400,
+          'invalid_image',
+          'Uploaded file does not match a supported image signature',
+        );
+      }
+
       const now = new Date().toISOString();
       db.prepare(
         `INSERT INTO assets
@@ -309,6 +393,7 @@ export const assetRoutes: FastifyPluginAsync<AssetRouteOptions> = async (
     reply
       .type(mimeType)
       .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', 'sandbox')
       .header('Cache-Control', 'private, max-age=31536000, immutable')
       .header('Content-Length', number(row, 'size_bytes'));
 

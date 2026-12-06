@@ -102,6 +102,7 @@ interface Harness {
 
 async function createHarness(
   overrides: Partial<ServerConfig> = {},
+  authRouteOptions: { rateLimit?: { maxAttempts?: number; windowMs?: number } } = {},
 ): Promise<Harness> {
   const dataDir = mkdtempSync(join(tmpdir(), 'rpg-manager-task2-'));
   const config = loadConfig({
@@ -121,7 +122,7 @@ async function createHarness(
   await app.register(multipart, {
     limits: { fileSize: config.maxUploadMb * 1024 * 1024 },
   });
-  await app.register(authRoutes, { db, config });
+  await app.register(authRoutes, { db, config, rateLimit: authRouteOptions.rateLimit });
   await app.register(campaignRoutes, { db, config });
   await app.register(assetRoutes, { db, config });
   await app.ready();
@@ -317,7 +318,7 @@ describe('auth routes', () => {
       url: '/api/health',
     });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ ok: true, status: 'ready' });
+    expect(response.json()).toEqual({ ok: true, status: 'ready', db: 'ok' });
   });
 
   it('lets the first account register as GM and blocks the second', async () => {
@@ -405,6 +406,184 @@ describe('auth routes', () => {
     expect(
       String((logout.headers['set-cookie'] as string[] | string)?.toString?.()),
     ).toContain(`${SESSION_COOKIE_NAME}=`);
+  });
+
+  it('answers GET /api/auth/status publicly', async () => {
+    const anon = await harness.app.inject({
+      method: 'GET',
+      url: '/api/auth/status',
+    });
+    expect(anon.statusCode).toBe(200);
+    expect(anon.json()).toEqual({
+      initialized: false,
+      allowGmSignup: false,
+      cookieSecure: false,
+    });
+
+    await harness.register('warden_vex', 'longenoughpw', 'gm');
+
+    const after = await harness.app.inject({
+      method: 'GET',
+      url: '/api/auth/status',
+    });
+    expect(after.statusCode).toBe(200);
+    expect(after.json()).toEqual({
+      initialized: true,
+      allowGmSignup: false,
+      cookieSecure: false,
+    });
+
+    const open = await createHarness({ allowGmSignup: true, cookieSecure: true });
+    try {
+      const res = await open.app.inject({ method: 'GET', url: '/api/auth/status' });
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual({
+        initialized: false,
+        allowGmSignup: true,
+        cookieSecure: true,
+      });
+    } finally {
+      await destroy(open);
+    }
+  });
+
+  it('changes the password for the signed-in user', async () => {
+    const gm = await harness.register('warden_vex', 'longenoughpw', 'gm');
+
+    const anonymous = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      payload: { currentPassword: 'longenoughpw', newPassword: 'brandnewpw' },
+    });
+    expect(anonymous.statusCode).toBe(401);
+
+    const wrongCurrent = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: cookieHeader(gm.token),
+      payload: { currentPassword: 'totally-wrong-pw', newPassword: 'brandnewpw' },
+    });
+    expect(wrongCurrent.statusCode).toBe(401);
+    expect(wrongCurrent.json()).toMatchObject({ error: 'invalid_credentials' });
+
+    const tooShort = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: cookieHeader(gm.token),
+      payload: { currentPassword: 'longenoughpw', newPassword: 'short' },
+    });
+    expect(tooShort.statusCode).toBe(400);
+    expect(tooShort.json()).toMatchObject({ error: 'invalid_password' });
+
+    const changed = await harness.app.inject({
+      method: 'POST',
+      url: '/api/auth/password',
+      headers: cookieHeader(gm.token),
+      payload: { currentPassword: 'longenoughpw', newPassword: 'brandnewpw' },
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(changed.json()).toEqual({ ok: true });
+    // The session cookie is refreshed for the caller.
+    expect(sessionToken(changed)).toBeTruthy();
+
+    const stored = harness.db.get(
+      'SELECT password_hash FROM users WHERE username = ?',
+      'warden_vex',
+    )!;
+    expect(verifyPassword('brandnewpw', String(stored.password_hash))).toBe(true);
+
+    const oldPassword = await harness.login('warden_vex', 'longenoughpw');
+    expect(oldPassword.response.statusCode).toBe(401);
+    const newPassword = await harness.login('warden_vex', 'brandnewpw');
+    expect(newPassword.response.statusCode).toBe(200);
+  });
+});
+
+describe('auth rate limiting', () => {
+  it('429s an IP once the sliding window fills (login + register share it)', async () => {
+    const harness = await createHarness(
+      { disableRateLimit: false },
+      { rateLimit: { maxAttempts: 3, windowMs: 60_000 } },
+    );
+    try {
+      const gm = await harness.register('warden_vex', 'longenoughpw', 'gm'); // 1
+      expect(gm.response.statusCode).toBe(201);
+
+      const wrong1 = await harness.login('warden_vex', 'nope-nope-nope'); // 2
+      expect(wrong1.response.statusCode).toBe(401);
+      const wrong2 = await harness.login('warden_vex', 'nope-nope-nope'); // 3
+      expect(wrong2.response.statusCode).toBe(401);
+
+      // Window full — even correct credentials are rejected before scrypt.
+      const blocked = await harness.login('warden_vex', 'longenoughpw'); // 4
+      expect(blocked.response.statusCode).toBe(429);
+      expect(blocked.response.json()).toEqual({
+        error: 'rate_limited',
+        message: 'Too many authentication attempts. Please try again later.',
+      });
+      const retryAfter = Number(blocked.response.headers['retry-after']);
+      expect(Number.isFinite(retryAfter)).toBe(true);
+      expect(retryAfter).toBeGreaterThanOrEqual(1);
+      expect(retryAfter).toBeLessThanOrEqual(60);
+
+      // Registration is gated by the same limiter.
+      const blockedRegister = await harness.register('mortal_tim', 'longenoughpw');
+      expect(blockedRegister.response.statusCode).toBe(429);
+
+      // Non-credential endpoints stay reachable.
+      const health = await harness.app.inject({ method: 'GET', url: '/api/health' });
+      expect(health.statusCode).toBe(200);
+    } finally {
+      await destroy(harness);
+    }
+  });
+
+  it('is bypassed while config.disableRateLimit is true', async () => {
+    const harness = await createHarness(
+      { disableRateLimit: true },
+      { rateLimit: { maxAttempts: 1, windowMs: 60_000 } },
+    );
+    try {
+      const gm = await harness.register('warden_vex', 'longenoughpw', 'gm');
+      expect(gm.response.statusCode).toBe(201);
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const wrong = await harness.login('warden_vex', 'bad-password');
+        expect(wrong.response.statusCode).toBe(401);
+      }
+      const final = await harness.login('warden_vex', 'longenoughpw');
+      expect(final.response.statusCode).toBe(200);
+    } finally {
+      await destroy(harness);
+    }
+  });
+});
+
+describe('health probe degradation', () => {
+  it('answers 503 db_unavailable once the database is closed', async () => {
+    const harness = await createHarness();
+    try {
+      const alive = await harness.app.inject({ method: 'GET', url: '/api/health' });
+      expect(alive.statusCode).toBe(200);
+      expect(alive.json()).toEqual({ ok: true, status: 'ready', db: 'ok' });
+
+      harness.db.close();
+
+      const degraded = await harness.app.inject({
+        method: 'GET',
+        url: '/api/health',
+      });
+      expect(degraded.statusCode).toBe(503);
+      expect(degraded.json()).toEqual({
+        ok: false,
+        status: 'degraded',
+        error: 'db_unavailable',
+      });
+    } finally {
+      await harness.app.close();
+      // harness.db is already closed — destroy() would double-close it.
+      rmSync(harness.dataDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -816,16 +995,32 @@ describe('asset routes', () => {
   });
 
   it('accepts jpeg, webp and gif but rejects other MIME types with 415', async () => {
-    for (const [mime, extension] of [
-      ['image/jpeg', 'jpg'],
-      ['image/webp', 'webp'],
-      ['image/gif', 'gif'],
-    ]) {
+    // #16 magic-byte verification: fake payloads must carry real signatures.
+    for (const [mime, extension, data] of [
+      [
+        'image/jpeg',
+        'jpg',
+        Buffer.from([
+          0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00,
+          0x01,
+        ]),
+      ],
+      [
+        'image/webp',
+        'webp',
+        Buffer.from('RIFF\x18\x00\x00\x00WEBPVP8 ', 'latin1'),
+      ],
+      [
+        'image/gif',
+        'gif',
+        Buffer.from('GIF89a\x01\x00\x01\x00', 'latin1'),
+      ],
+    ] as [string, string, Buffer][]) {
       const response = await upload({
         token: gm.token,
         filename: `art.${extension}`,
         contentType: mime,
-        data: Buffer.from('fake-but-validated-by-mime'),
+        data,
       });
       expect(response.statusCode).toBe(201);
       const asset = (response.json() as { asset: { storageRelPath: string } })

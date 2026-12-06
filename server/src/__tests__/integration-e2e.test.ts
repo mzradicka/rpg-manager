@@ -343,7 +343,8 @@ describe('integration e2e: task-8 composed application', () => {
   it('serves the health probe through the composed app', async () => {
     const response = await http('GET', '/api/health');
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ ok: true, status: 'ready' });
+    // #16: /api/health now reports DB readiness (spec Section 4.5).
+    expect(response.json()).toEqual({ ok: true, status: 'ready', db: 'ok' });
   });
 
   it('step 1: GM registers, logs in, creates a campaign, uploads a map', async () => {

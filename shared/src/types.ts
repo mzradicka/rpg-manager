@@ -583,3 +583,22 @@ export interface AiChatResponse {
   model?: string;
   usage?: AiChatUsage;
 }
+
+/* --------------------------------------------------------------------------
+ * Auth lifecycle & member management
+ * ------------------------------------------------------------------------ */
+
+export interface AuthStatusDTO {
+  initialized: boolean;
+  allowGmSignup: boolean;
+  cookieSecure: boolean;
+}
+
+export interface ChangePasswordInput {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface UpdateMemberRoleInput {
+  role: UserRole;
+}

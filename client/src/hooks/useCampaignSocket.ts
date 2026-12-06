@@ -85,6 +85,11 @@ export interface UseCampaignSocketResult {
   /** Increments on every `entity:updated` frame. */
   entityRevision: number;
   send(msg: ClientWsMessage): void;
+  /**
+   * Manual reconnect: clears `lastError` and tears the socket down for a
+   * fresh connection attempt (used by the workspace banner's Reconnect).
+   */
+  reconnect(): void;
   watchScene(sceneId: string | null): void;
   activateScene(
     sceneId: string,
@@ -127,6 +132,8 @@ export function useCampaignSocket(
     useState<DisplayViewport | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
   const [entityRevision, setEntityRevision] = useState(0);
+  /** Bumped by `reconnect()`; restarts the socket lifecycle effect. */
+  const [reconnectNonce, setReconnectNonce] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   /** Client-side staging watch (`gm:watch_scene`); re-sent after reconnects. */
@@ -363,12 +370,17 @@ export function useCampaignSocket(
       }
       if (wsRef.current === socket) wsRef.current = null;
     };
-  }, [campaignId, displayToken, enabled, handleMessage]);
+  }, [campaignId, displayToken, enabled, handleMessage, reconnectNonce]);
 
   /* -- typed dispatchers ---------------------------------------------------- */
 
   const send = useCallback((msg: ClientWsMessage) => {
     rawSend(wsRef.current, msg);
+  }, []);
+
+  const reconnect = useCallback(() => {
+    setLastError(null);
+    setReconnectNonce((nonce) => nonce + 1);
   }, []);
 
   const watchScene = useCallback((sceneId: string | null) => {
@@ -467,6 +479,7 @@ export function useCampaignSocket(
       lastError,
       entityRevision,
       send,
+      reconnect,
       watchScene,
       activateScene,
       moveToken,
@@ -489,6 +502,7 @@ export function useCampaignSocket(
       lastError,
       entityRevision,
       send,
+      reconnect,
       watchScene,
       activateScene,
       moveToken,

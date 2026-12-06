@@ -58,7 +58,11 @@ export interface CampaignRouteOptions {
   onCampaignUpdated?: (
     campaignId: string,
     campaign: CampaignSummaryDTO,
-    change: 'patched' | 'rotated-invite' | 'rotated-display-token',
+    change:
+      | 'patched'
+      | 'rotated-invite'
+      | 'rotated-display-token'
+      | 'members-updated',
   ) => void | Promise<void>;
 }
 
@@ -156,6 +160,29 @@ function insertMember(
   ).run(campaignId, userId, role, joinedAt);
 }
 
+/** Single `CampaignMemberDTO`, `undefined` when the user is not a member. */
+function loadMember(
+  db: Database,
+  campaignId: string,
+  userId: string,
+): CampaignMemberDTO | undefined {
+  const row = db.get(
+    `SELECT cm.user_id, u.username, cm.role, cm.joined_at
+       FROM campaign_members cm
+       JOIN users u ON u.id = cm.user_id
+      WHERE cm.campaign_id = ? AND cm.user_id = ?`,
+    campaignId,
+    userId,
+  );
+  if (!row) return undefined;
+  return {
+    userId: text(row, 'user_id'),
+    username: text(row, 'username'),
+    role: text(row, 'role') === 'gm' ? ('gm' as const) : ('player' as const),
+    joinedAt: text(row, 'joined_at'),
+  };
+}
+
 /** Seeds the three shared starter templates into a campaign. */
 export function seedStarterTemplates(db: Database, campaignId: string): number {
   const now = new Date().toISOString();
@@ -229,6 +256,12 @@ function campaignId(req: FastifyRequest, db: Database): string | undefined {
   const id = campaignIdFromRequest(req);
   if (!id) return undefined;
   return loadCampaign(db, id) ? id : undefined;
+}
+
+/** `:userId` route param of the member endpoints. */
+function userIdParam(req: FastifyRequest): string {
+  const params = (req.params ?? {}) as Record<string, unknown>;
+  return typeof params.userId === 'string' ? params.userId : '';
 }
 
 function sanitizeSettings(value: unknown, current: CampaignSettings): CampaignSettings {
@@ -429,6 +462,112 @@ export const campaignRoutes: FastifyPluginAsync<CampaignRouteOptions> = async (
       const updated = mapCampaign(db, loadCampaign(db, id)!, 'gm');
       await onCampaignUpdated?.(id, updated, 'patched');
       return { campaign: updated };
+    },
+  );
+
+  app.patch(
+    '/api/campaigns/:id/members/:userId',
+    { preHandler: requireCampaignGm(db, secret) },
+    async (req, reply) => {
+      const id = campaignId(req, db);
+      const row = id ? loadCampaign(db, id) : undefined;
+      if (!id || !row) {
+        return fail(reply, 404, 'campaign_not_found', 'Campaign not found');
+      }
+
+      const targetUserId = userIdParam(req);
+      const body = readBody(req.body);
+      const role = body.role;
+      if (role !== 'gm' && role !== 'player') {
+        return fail(
+          reply,
+          400,
+          'invalid_role',
+          "Member role must be 'gm' or 'player'",
+        );
+      }
+      if (targetUserId === text(row, 'owner_gm_id')) {
+        return fail(
+          reply,
+          400,
+          'cannot_modify_owner',
+          'The campaign owner role cannot be changed',
+        );
+      }
+      if (!loadMember(db, id, targetUserId)) {
+        return fail(reply, 404, 'member_not_found', 'Member not found in this campaign');
+      }
+
+      const now = new Date().toISOString();
+      db.transaction(() => {
+        db.prepare(
+          'UPDATE campaign_members SET role = ? WHERE campaign_id = ? AND user_id = ?',
+        ).run(role, id, targetUserId);
+        db.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').run(
+          now,
+          id,
+        );
+      });
+
+      const member = loadMember(db, id, targetUserId)!;
+      const campaign = mapCampaign(db, loadCampaign(db, id)!, 'gm');
+      await onCampaignUpdated?.(id, campaign, 'members-updated');
+      return { member };
+    },
+  );
+
+  app.delete(
+    '/api/campaigns/:id/members/:userId',
+    { preHandler: requireCampaignMember(db, secret) },
+    async (req, reply) => {
+      const id = campaignId(req, db);
+      const row = id ? loadCampaign(db, id) : undefined;
+      if (!id || !row) {
+        return fail(reply, 404, 'campaign_not_found', 'Campaign not found');
+      }
+
+      const user = (req as AuthedRequest).authUser;
+      const callerRole =
+        req.campaignMemberRole ?? getCampaignMemberRole(db, id, user.id);
+      const targetUserId = userIdParam(req);
+
+      if (callerRole !== 'gm' && targetUserId !== user.id) {
+        return fail(
+          reply,
+          403,
+          'forbidden',
+          'Only a GM may remove other members',
+        );
+      }
+      if (targetUserId === text(row, 'owner_gm_id')) {
+        return fail(
+          reply,
+          400,
+          'cannot_remove_owner',
+          'The campaign owner cannot be removed',
+        );
+      }
+      if (!loadMember(db, id, targetUserId)) {
+        return fail(reply, 404, 'member_not_found', 'Member not found in this campaign');
+      }
+
+      const now = new Date().toISOString();
+      db.transaction(() => {
+        db.prepare(
+          'DELETE FROM campaign_members WHERE campaign_id = ? AND user_id = ?',
+        ).run(id, targetUserId);
+        db.prepare(
+          'DELETE FROM visibility_rules WHERE campaign_id = ? AND user_id = ?',
+        ).run(id, targetUserId);
+        db.prepare('UPDATE campaigns SET updated_at = ? WHERE id = ?').run(
+          now,
+          id,
+        );
+      });
+
+      const campaign = mapCampaign(db, loadCampaign(db, id)!, 'gm');
+      await onCampaignUpdated?.(id, campaign, 'members-updated');
+      return { ok: true, id: targetUserId };
     },
   );
 

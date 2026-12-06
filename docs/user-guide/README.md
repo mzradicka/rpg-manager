@@ -1,7 +1,7 @@
 # rpg-manager — User & Self-Hosting Guide
 
 - **Date:** 2026-12-03 (updated 2026-12-06)
-- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs, floating-glass, scene-filmstrip
+- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs, floating-glass, scene-filmstrip, admin-cli, account, members
 
 Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.
 
@@ -26,6 +26,7 @@ Setup, deployment, and gameplay guide for Game Masters and Players running self-
 10. **AI Co-GM, Undo/Redo & Quality-of-Life Shortcuts**
 11. **Visual Navigation, Built-In Token Icons & Contextual Controls**
 12. **Floating Glass Workspace Layout**
+13. **User Administration, Co-GMs & Campaign Management**
 
 ## 1. Overview & Key Concepts
 
@@ -158,3 +159,10 @@ In **Campaign Settings**, click **Export Campaign (.zip)** to download a full po
 - **Top Pill Dock**: Click breadcrumbs to climb scene hierarchy, check **Live to Players** vs **GM Staging Only**, click **Push Live**, or open **Cast TV** and settings from one single dock.
 - **Left Tool Rail & Flyout**: Pick Select, Pan, Fog, Draw, Measure, Pin, Undo/Redo from the vertical left dock; tool options (Fog shapes/radius, Draw swatches/width, Measure presets) appear neatly beside the rail.
 - **Unified Right Drawer & Scene Filmstrip**: Switch between **Party**, **Scenes**, **Turns**, and **Co-GM AI** inside one collapsible right drawer, and jump across maps visually using the bottom scene thumbnail filmstrip.
+
+
+## 13. User Administration, Co-GMs & Campaign Management
+
+- **Promoting GMs or Resetting Passwords**: Run `npm run admin -- promote <username>` (or `create-gm`, `reset-password`, `list-users`) against your host `DATA_DIR`.
+- **Changing Password**: Click **Change password** in the Lobby header or Workspace dock to update your account password.
+- **Managing Co-GMs & Deleting Campaigns**: Open **Campaign Settings** to promote a member to **Co-GM**, remove players, or permanently delete a campaign in the **Danger Zone** (or from Campaign Lobby cards).

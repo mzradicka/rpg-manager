@@ -15,6 +15,7 @@
     "build": "npm -w shared run build && npm -w server run build && npm -w client run build",
     "typecheck": "npm -w shared run typecheck && npm -w server run typecheck && npm -w client run typecheck",
     "test": "npm -w shared test && npm -w server test && npm -w client test",
-    "start": "node server/dist/index.js"
+    "start": "node server/dist/index.js",
+    "admin": "node server/dist/cli.js"
   }
 }

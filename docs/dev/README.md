@@ -1,7 +1,7 @@
 # rpg-manager — Developer & Architecture Wiki
 
 - **Date:** 2026-12-03 (updated 2026-12-06)
-- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons, floating-glass, option-a
+- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons, floating-glass, option-a, production-ready, security, admin-cli
 
 Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.
 
@@ -23,6 +23,7 @@ Authoritative architecture, schema, WebSocket protocol, Konva rendering, and bui
 9. **BYOK AI Assistant & Undo/Redo Additions**
 10. **Visual Workspace, Navigation & Token Pack Overhaul**
 11. **Option A Floating Glass Canvas Redesign**
+12. **Production Hardening, Auth Lifecycle & Operator CLI**
 
 ## 1. Technical Stack & Monorepo Layout
 
@@ -204,3 +205,14 @@ Replaced stacked top bars and dual opaque sidebars with an edge-to-edge Floating
 
 - **Design System (`client/src/index.css`)**: Added `.glass-surface`, `.glass-surface-strong`, `.glass-card`, `.glass-pill`, `.glass-chip`, and `.glass-seg` / `.glass-seg-tab` utilities, and refreshed `.tactical-*` primitives to rounded frosted obsidian glass.
 - **Shell & Workspace (`LayoutShell.tsx`, `CampaignWorkspace.tsx`)**: Added `variant="canvas"` on `LayoutShell`, full-viewport `MapStage`, single top floating pill dock (`scene-breadcrumb-bar` + `Push Live` + `Cast TV` + utilities), vertical left `MapToolbar` rail + contextual flyout (`map-toolbar-context`), single collapsible 4-tab right floating drawer (`Party | Scenes | Turns | AI`), bottom-left `DiceRollerPopover`, and bottom-center `scene-filmstrip`.
+
+
+## 12. Production Hardening, Auth Lifecycle & Operator CLI
+
+| Capability | Module / Route | Contract |
+| --- | --- | --- |
+| Auth Status & Password | `GET /api/auth/status`, `POST /api/auth/password` | Public `{ initialized, allowGmSignup, cookieSecure }` probe; authenticated scrypt password rotation |
+| Operator Admin CLI | `server/src/cli.ts` (`npm run admin`) | `list-users`, `promote`, `demote`, `create-gm`, `reset-password` directly on `DATA_DIR/rpg-manager.db` |
+| Member RBAC | `PATCH / DELETE /api/campaigns/:id/members/:userId` | Promote/demote co-GMs or remove/leave members while protecting `owner_gm_id` + cleaning `visibility_rules` |
+| Server & Asset Hardening | `app.ts`, `auth.ts`, `assets.ts`, `Dockerfile` | Sliding-window IP rate limit (`429`), `trustProxy`, security headers, DB `/api/health` check (`503`), image magic-byte check (`400 invalid_image`), `CSP: sandbox`, non-root `USER node` |
+| Client Resilience | `ErrorBoundary.tsx`, `AccountModal.tsx`, `useCampaignSocket.ts` | SPA + MapStage error containment, `401` session refresh, `403`/`404` recovery card, WS `Reconnect` trigger, responsive Top Pill Dock |

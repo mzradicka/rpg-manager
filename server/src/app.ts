@@ -63,7 +63,28 @@ export async function buildApp(
     options.db ?? openDatabase(path.join(config.dataDir, 'rpg-manager.db'));
   initSchema(db);
 
-  const app = Fastify({ logger: process.env.NODE_ENV !== 'test' });
+  const app = Fastify({
+    logger: process.env.NODE_ENV !== 'test',
+    trustProxy: config.trustProxy,
+  });
+
+  app.addHook('onSend', async (_request, reply) => {
+    if (!reply.hasHeader('X-Content-Type-Options')) {
+      reply.header('X-Content-Type-Options', 'nosniff');
+    }
+    if (!reply.hasHeader('X-Frame-Options')) {
+      reply.header('X-Frame-Options', 'SAMEORIGIN');
+    }
+    if (!reply.hasHeader('Referrer-Policy')) {
+      reply.header('Referrer-Policy', 'same-origin');
+    }
+    if (!reply.hasHeader('Permissions-Policy')) {
+      reply.header(
+        'Permissions-Policy',
+        'camera=(), microphone=(), geolocation=()',
+      );
+    }
+  });
 
   await app.register(cookie);
   await app.register(multipart, {

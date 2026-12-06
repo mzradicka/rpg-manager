@@ -116,6 +116,17 @@ button:disabled {
   background: var(--color-canvas);
 }
 
+/* Hide scrollbars on overflow strips (filmstrip, pill docks) while keeping
+ * the element scrollable via keyboard, touch and trackpad gestures. */
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
 @layer components {
   /* ------------------------------------------------------------------------
    * Option A — Floating Glass Canvas primitives

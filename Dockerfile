@@ -54,10 +54,15 @@ COPY --from=builder /app/server/dist ./server/dist
 COPY --from=builder /app/client/dist ./client/dist
 
 # Persistent volume: SQLite database, uploads and the auto-generated session
-# secret all live under DATA_DIR.
-RUN mkdir -p /data && chmod 0775 /data
+# secret all live under DATA_DIR. The runtime runs as the `node` user, so it
+# must own the app tree (workspace symlinks) and the data directory.
+RUN mkdir -p /data && chown -R node:node /app /data && chmod 0775 /data
+
+USER node
 
 EXPOSE 3000
+
+STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"

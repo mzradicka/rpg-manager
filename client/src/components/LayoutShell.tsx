@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FolderOpen,
   HelpCircle,
+  KeyRound,
   LogOut,
   Shield,
   User,
@@ -32,6 +33,11 @@ export interface LayoutShellProps {
   actions?: ReactNode;
   onOpenLobby?: () => void;
   onOpenTutorial?: () => void;
+  /**
+   * Opens the account modal (change-password). Rendered as a header pill
+   * only when supplied; omitted in the canvas variant.
+   */
+  onOpenAccount?: () => void;
   onLogout?: () => void;
   /**
    * `'bar'` (default) renders the frosted utility header. `'canvas'` renders
@@ -81,6 +87,7 @@ export function LayoutShell({
   actions,
   onOpenLobby,
   onOpenTutorial,
+  onOpenAccount,
   onLogout,
   variant = 'bar',
 }: LayoutShellProps) {
@@ -193,6 +200,19 @@ export function LayoutShell({
             >
               <HelpCircle size={13} aria-hidden="true" />
               <span className="hidden lg:inline">Tutorial</span>
+            </button>
+          ) : null}
+
+          {onOpenAccount ? (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="glass-pill flex h-8 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
+              title="Change password"
+              aria-label="Change password"
+            >
+              <KeyRound size={13} aria-hidden="true" />
+              <span className="hidden lg:inline">Change password</span>
             </button>
           ) : null}
 

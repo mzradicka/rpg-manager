@@ -8,8 +8,8 @@
 // types `reply.cookie()` / `reply.clearCookie()` (the plugin itself is
 // registered by the server bootstrap).
 import '@fastify/cookie';
-import type { FastifyPluginAsync, FastifyReply } from 'fastify';
-import type { UserDTO, UserRole } from '@rpg-manager/shared';
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import type { AuthStatusDTO, UserDTO, UserRole } from '@rpg-manager/shared';
 import {
   DEFAULT_SESSION_TTL_SECONDS,
   generateId,
@@ -21,6 +21,7 @@ import {
   SESSION_COOKIE_NAME,
   findUserByUsername,
   getSessionUser,
+  requireAuth,
 } from '../auth/middleware.js';
 import type { ServerConfig } from '../config.js';
 import { text, type Database } from '../db/sqlite.js';
@@ -28,11 +29,64 @@ import { text, type Database } from '../db/sqlite.js';
 export interface AuthRouteOptions {
   db: Database;
   config: ServerConfig;
+  /**
+   * Sliding-window limiter for `POST /api/auth/login` + `POST /api/auth/register`
+   * (#16). Bypassed entirely while `config.disableRateLimit === true`.
+   */
+  rateLimit?: { maxAttempts?: number; windowMs?: number };
 }
 
 const USERNAME_PATTERN = /^[a-zA-Z0-9_-]{3,32}$/;
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 200;
+
+const DEFAULT_MAX_ATTEMPTS = 10;
+const DEFAULT_WINDOW_MS = 15 * 60 * 1000;
+
+interface RateDecision {
+  allowed: boolean;
+  retryAfterSeconds?: number;
+}
+
+/**
+ * Sliding-window auth-attempt limiter keyed by client IP. Each accepted
+ * attempt records its timestamp; once the window holds `maxAttempts` entries
+ * the caller is blocked until the oldest entry ages out. Blocked attempts do
+ * not extend the window, so an attacker cannot keep a bucket pinned forever.
+ */
+function createSlidingWindowLimiter(
+  maxAttempts: number,
+  windowMs: number,
+): (key: string) => RateDecision {
+  const attempts = new Map<string, number[]>();
+  return (key: string): RateDecision => {
+    const now = Date.now();
+    const cutoff = now - windowMs;
+    const history = (attempts.get(key) ?? []).filter((ts) => ts > cutoff);
+
+    if (history.length >= maxAttempts) {
+      attempts.set(key, history);
+      const oldest = history[0] ?? now;
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(
+          1,
+          Math.ceil((oldest + windowMs - now) / 1000),
+        ),
+      };
+    }
+
+    history.push(now);
+    attempts.set(key, history);
+    // Opportunistic sweep so the map stays bounded under rotating IPs.
+    if (attempts.size > 1_000) {
+      for (const [ip, times] of attempts) {
+        if (times.every((ts) => ts <= cutoff)) attempts.delete(ip);
+      }
+    }
+    return { allowed: true };
+  };
+}
 
 export interface ErrorBody {
   error: string;
@@ -119,11 +173,56 @@ function insertUser(
 
 export const authRoutes: FastifyPluginAsync<AuthRouteOptions> = async (
   app,
-  { db, config },
+  options,
 ) => {
-  app.get('/api/health', async () => ({ ok: true, status: 'ready' }));
+  const { db, config } = options;
+  const checkAuthRate = createSlidingWindowLimiter(
+    options.rateLimit?.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
+    options.rateLimit?.windowMs ?? DEFAULT_WINDOW_MS,
+  );
 
-  app.post('/api/auth/register', async (req, reply) => {
+  /**
+   * IP rate limit for credential endpoints (#16). Runs as a preHandler so the
+   * check happens **before** any `scryptSync` work in the route bodies.
+   */
+  const authRateGuard = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<unknown> => {
+    if (config.disableRateLimit) return undefined;
+    const decision = checkAuthRate(req.ip || 'unknown');
+    if (!decision.allowed) {
+      reply.header('Retry-After', String(decision.retryAfterSeconds ?? 1));
+      return fail(
+        reply,
+        429,
+        'rate_limited',
+        'Too many authentication attempts. Please try again later.',
+      );
+    }
+    return undefined;
+  };
+
+  // Liveness + DB readiness probe (spec 4.5): 503 once SQLite is unqueryable.
+  app.get('/api/health', async (_req, reply) => {
+    try {
+      db.get('SELECT 1 AS ok');
+      return { ok: true, status: 'ready', db: 'ok' };
+    } catch {
+      return reply
+        .code(503)
+        .send({ ok: false, status: 'degraded', error: 'db_unavailable' });
+    }
+  });
+
+  // Public bootstrap probe for the sign-up screen (#14): no auth, no secrets.
+  app.get('/api/auth/status', async () => ({
+    initialized: countUsers(db) > 0,
+    allowGmSignup: config.allowGmSignup,
+    cookieSecure: config.cookieSecure,
+  } satisfies AuthStatusDTO));
+
+  app.post('/api/auth/register', { preHandler: [authRateGuard] }, async (req, reply) => {
     const body = readBody(req.body);
     const username =
       typeof body.username === 'string' ? body.username.trim() : '';
@@ -188,7 +287,7 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> = async (
     return reply.code(201).send({ user });
   });
 
-  app.post('/api/auth/login', async (req, reply) => {
+  app.post('/api/auth/login', { preHandler: [authRateGuard] }, async (req, reply) => {
     const body = readBody(req.body);
     const username =
       typeof body.username === 'string' ? body.username.trim() : '';
@@ -219,6 +318,60 @@ export const authRoutes: FastifyPluginAsync<AuthRouteOptions> = async (
     setSessionCookie(reply, config, user);
     return { user };
   });
+
+  // Password change for the signed-in user (#14): verify the current
+  // password against the stored hash before accepting a new one.
+  app.post(
+    '/api/auth/password',
+    { preHandler: [requireAuth(db, config.sessionSecret)] },
+    async (req, reply) => {
+      const user = req.authUser;
+      if (!user) {
+        return fail(reply, 401, 'unauthorized', 'Authentication required');
+      }
+
+      const body = readBody(req.body);
+      const currentPassword =
+        typeof body.currentPassword === 'string' ? body.currentPassword : '';
+      const newPassword =
+        typeof body.newPassword === 'string' ? body.newPassword : '';
+
+      const row = db.get(
+        'SELECT password_hash FROM users WHERE id = ?',
+        user.id,
+      );
+      const storedHash = row ? text(row, 'password_hash') : '';
+      if (!storedHash || !verifyPassword(currentPassword, storedHash)) {
+        return fail(
+          reply,
+          401,
+          'invalid_credentials',
+          'Current password is incorrect',
+        );
+      }
+
+      if (
+        newPassword.length < MIN_PASSWORD_LENGTH ||
+        newPassword.length > MAX_PASSWORD_LENGTH
+      ) {
+        return fail(
+          reply,
+          400,
+          'invalid_password',
+          `Passwords must be ${MIN_PASSWORD_LENGTH}-${MAX_PASSWORD_LENGTH} characters`,
+        );
+      }
+
+      db.run(
+        'UPDATE users SET password_hash = ? WHERE id = ?',
+        hashPassword(newPassword),
+        user.id,
+      );
+      // Refresh the session cookie so the caller keeps a live session.
+      setSessionCookie(reply, config, user);
+      return { ok: true };
+    },
+  );
 
   app.post('/api/auth/logout', async (req, reply) => {
     reply.clearCookie(SESSION_COOKIE_NAME, {

@@ -95,6 +95,8 @@ SESSION_SECRET=
 ALLOW_GM_SIGNUP=false
 COOKIE_SECURE=false
 MAX_UPLOAD_MB=20
+TRUST_PROXY=true
+DISABLE_RATE_LIMIT=false
 ```
 
 | Variable | Default | Description |
@@ -105,6 +107,8 @@ MAX_UPLOAD_MB=20
 | `ALLOW_GM_SIGNUP` | `false` | Set to `true` to allow additional users to register as GM. The first account is always allowed. |
 | `COOKIE_SECURE` | `false` | Set to `true` when serving over HTTPS so session cookies carry the `Secure` flag. Recommended behind a TLS reverse proxy. |
 | `MAX_UPLOAD_MB` | `20` | Maximum size of a single uploaded image, in megabytes. |
+| `TRUST_PROXY` | `true` | Trust `X-Forwarded-*` headers from a reverse proxy so auth rate limiting sees real client IPs. |
+| `DISABLE_RATE_LIMIT` | `false` | Set to `true` to disable `/api/auth/login` and `/api/auth/register` sliding-window IP rate limiting (`10` attempts / `15m`). |
 
 Advanced variables supported by the server but not required in `.env`: `HOST` (bind address, default `0.0.0.0`) and `CLIENT_DIST_DIR` (path to the built SPA, default `client/dist`).
 
@@ -152,6 +156,7 @@ Open <http://localhost:5173> while developing the UI.
 | `npm -w server test` | Auth, campaign, entity, export/import, WebSocket projection and end-to-end API tests. |
 | `npm -w client test` | Auth UI, entity sheet, template editor and Konva map tests. |
 | `npm start` | Runs the compiled server (`node server/dist/index.js`). |
+| `npm run admin -- <cmd>` | Runs the operator CLI (`list-users`, `promote`, `demote`, `create-gm`, `reset-password`). |
 
 ### Repository layout
 
@@ -180,7 +185,8 @@ The developer wiki covers the architecture, database schema, REST and WebSocket 
 
 - **Backups:** stop the container (or use SQLite's online backup) and copy the whole `data/` directory. The ZIP export is a portable per-campaign backup, but does not include users or other campaigns.
 - **HTTPS:** put `rpg-manager` behind a TLS-terminating reverse proxy (Caddy, nginx, Traefik) and set `COOKIE_SECURE=true`. The app itself speaks plain HTTP inside the container.
-- **Exposure:** there is no email verification or password reset; run it on a trusted network or behind an authenticated proxy, and use strong GM credentials.
+- **Exposure:** there is no email verification or self-service forgotten-password recovery; run on a trusted network or behind an authenticated proxy, use strong GM credentials, and use **Change password** in-app or `npm run admin -- reset-password <user> <newPassword>` on the host when needed.
+- **GM Onboarding & Recovery:** run `npm run admin -- list-users`, `npm run admin -- promote <username>`, `npm run admin -- demote <username>`, or `npm run admin -- create-gm <username> <password>` (against `DATA_DIR`) to grant GM rights or bootstrap another GM without enabling public `ALLOW_GM_SIGNUP`.
 - **Upgrades:** pull the new source, run `docker compose up -d --build`, and keep the `./data` volume intact. Schema migrations run automatically on startup.
 
 ---

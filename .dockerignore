@@ -9,5 +9,6 @@ plans
 .env.*
 *.tsbuildinfo
 docs
+**/__tests__
 npm-debug.log*
 coverage

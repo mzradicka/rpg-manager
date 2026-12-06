@@ -1,20 +1,30 @@
 /**
  * Dense dark authentication panel (login + self-registration).
+ *
+ * The panel probes the public `GET /api/auth/status` once on mount so it can
+ * reflect server policy before any credentials are typed: it locks the `GM`
+ * registration role when the server is past first-run and disallows GM
+ * sign-ups, and warns when `COOKIE_SECURE=true` is paired with plain HTTP.
  */
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  Eye,
+  EyeOff,
   Layers,
   Loader2,
   Lock,
   Map,
   Monitor,
   Shield,
+  ShieldAlert,
   Sparkles,
+  Terminal,
   User,
 } from 'lucide-react';
-import type { UserRole } from '@rpg-manager/shared';
+import type { AuthStatusDTO, UserRole } from '@rpg-manager/shared';
+import { authApi } from '../api/client';
 import { useOptionalAuth } from '../state/auth';
 
 const HERO_HIGHLIGHTS = [
@@ -62,10 +72,49 @@ export function AuthScreen({
   const [role, setRole] = useState<UserRole>('player');
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [status, setStatus] = useState<AuthStatusDTO | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
   const isRegister = mode === 'register';
   const busy = submitting || Boolean(auth?.loading);
   const error = localError ?? auth?.error ?? null;
+
+  /**
+   * One-shot public probe. It is best-effort by design: a server that cannot be
+   * reached simply leaves the form in its open default state instead of
+   * blocking the operator, so failures are swallowed silently.
+   */
+  useEffect(() => {
+    if (typeof fetch !== 'function') return undefined;
+
+    let active = true;
+    authApi
+      .status()
+      .then((next) => {
+        if (active) setStatus(next);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  /** Past first-run with GM sign-ups off, only players may self-register. */
+  const gmDisabled = Boolean(status?.initialized && !status.allowGmSignup);
+
+  // A GM choice made before the probe settled is coerced back to `player`.
+  useEffect(() => {
+    if (!gmDisabled) return;
+    setRole((current) => (current === 'gm' ? 'player' : current));
+  }, [gmDisabled]);
+
+  /** `Set-Cookie: Secure` headers are dropped by browsers over plain HTTP. */
+  const insecureCookieWarning = Boolean(
+    status?.cookieSecure &&
+      typeof window !== 'undefined' &&
+      window.location.protocol === 'http:',
+  );
 
   function switchMode(next: 'login' | 'register') {
     setMode(next);
@@ -235,6 +284,21 @@ export function AuthScreen({
                 </p>
               </header>
 
+              {insecureCookieWarning ? (
+                <div
+                  role="status"
+                  className="mb-4 flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 px-3 py-2 text-xs leading-relaxed text-warning"
+                >
+                  <ShieldAlert size={14} className="mt-0.5 shrink-0" />
+                  <span>
+                    This server sets COOKIE_SECURE=true, but the page is loaded
+                    over plain HTTP. Browsers drop secure cookies on insecure
+                    origins, so sessions will not persist. Serve this app over
+                    HTTPS, or set COOKIE_SECURE=false for local testing.
+                  </span>
+                </div>
+              ) : null}
+
               {error ? (
                 <div
                   role="alert"
@@ -298,7 +362,7 @@ export function AuthScreen({
                     <input
                       id="auth-password"
                       name="password"
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       autoComplete={
                         isRegister ? 'new-password' : 'current-password'
                       }
@@ -310,8 +374,28 @@ export function AuthScreen({
                       placeholder={
                         isRegister ? 'Minimum 8 characters' : '••••••••'
                       }
-                      className="tactical-input rounded-xl pl-10"
+                      className="tactical-input rounded-xl pr-10 pl-10"
                     />
+                    {/*
+                     * Named through `title` + an `sr-only` span rather than
+                     * `aria-label` so the toggle never collides with
+                     * `getByLabelText(/password/i)` on `#auth-password`.
+                     */}
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((current) => !current)}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-ink-faint transition-colors hover:text-ink"
+                    >
+                      {showPassword ? (
+                        <EyeOff size={14} aria-hidden="true" />
+                      ) : (
+                        <Eye size={14} aria-hidden="true" />
+                      )}
+                      <span className="sr-only">
+                        {showPassword ? 'Hide password' : 'Show password'}
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -342,10 +426,13 @@ export function AuthScreen({
                         />
                       </label>
                       <label
-                        className={`flex cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-xs font-medium transition-colors ${
-                          role === 'gm'
-                            ? 'border-gm/60 bg-gm-soft text-gm'
-                            : 'border-white/10 bg-white/[0.04] text-ink-dim hover:border-white/20'
+                        className={`flex items-center justify-between rounded-xl border px-3 py-2.5 text-xs font-medium transition-colors ${
+                          gmDisabled
+                            ? 'cursor-not-allowed border-white/10 bg-white/[0.02] text-ink-faint opacity-60'
+                            : 'cursor-pointer ' +
+                              (role === 'gm'
+                                ? 'border-gm/60 bg-gm-soft text-gm'
+                                : 'border-white/10 bg-white/[0.04] text-ink-dim hover:border-white/20')
                         }`}
                       >
                         <span className="flex items-center gap-1.5">
@@ -357,6 +444,7 @@ export function AuthScreen({
                           name="role"
                           value="gm"
                           checked={role === 'gm'}
+                          disabled={gmDisabled}
                           onChange={() => setRole('gm')}
                           className="sr-only"
                         />
@@ -371,6 +459,27 @@ export function AuthScreen({
                       The first account on a fresh server can register as GM.
                       Later GM sign-ups require ALLOW_GM_SIGNUP.
                     </p>
+                    {gmDisabled ? (
+                      <p className="mt-2 flex items-start gap-1.5 text-[10px] leading-snug text-gm">
+                        <Terminal
+                          size={11}
+                          className="mt-0.5 shrink-0 text-gm/80"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          GM sign-ups are locked on this server. Ask an operator
+                          to run{' '}
+                          <code className="font-mono text-[9px] text-ink-dim">
+                            npm run admin -- promote &lt;user&gt;
+                          </code>{' '}
+                          or start it with{' '}
+                          <code className="font-mono text-[9px] text-ink-dim">
+                            ALLOW_GM_SIGNUP=true
+                          </code>
+                          .
+                        </span>
+                      </p>
+                    ) : null}
                   </fieldset>
                 ) : null}
 

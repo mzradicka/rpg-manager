@@ -13,9 +13,11 @@ import type {
   AiTestRequest,
   AiTestResult,
   AssetDTO,
+  AuthStatusDTO,
   CampaignMemberDTO,
   CampaignSettings,
   CampaignSummaryDTO,
+  ChangePasswordInput,
   CreateDrawingInput,
   DrawingDTO,
   EntityCategory,
@@ -31,9 +33,10 @@ import type {
   TemplateSection,
   TokenDTO,
   TurnTrackerState,
+  UpdateAiConfigInput,
+  UpdateMemberRoleInput,
   UpsertPinInput,
   UpsertTokenInput,
-  UpdateAiConfigInput,
   UserDTO,
   UserRole,
   VisibilityMode,
@@ -334,6 +337,15 @@ export const authApi = {
   me(): Promise<UserResponse> {
     return apiRequest<UserResponse>('/auth/me');
   },
+
+  /** Public pre-signup probe: first-run state, GM policy, cookie mode. */
+  status(): Promise<AuthStatusDTO> {
+    return apiRequest<AuthStatusDTO>('/auth/status');
+  },
+
+  changePassword(input: ChangePasswordInput): Promise<{ ok: boolean }> {
+    return jsonRequest<{ ok: boolean }>('/auth/password', 'POST', input);
+  },
 };
 
 export const healthApi = {
@@ -383,6 +395,34 @@ export const campaignsApi = {
   delete(campaignId: string): Promise<DeleteResponse> {
     return jsonRequest<DeleteResponse>(
       `/campaigns/${segment(campaignId)}`,
+      'DELETE',
+    );
+  },
+
+  /** Alias for `delete`, kept so call sites read naturally. */
+  remove(campaignId: string): Promise<DeleteResponse> {
+    return campaignsApi.delete(campaignId);
+  },
+
+  updateMemberRole(
+    campaignId: string,
+    userId: string,
+    role: UserRole,
+  ): Promise<{ member: CampaignMemberDTO }> {
+    const input: UpdateMemberRoleInput = { role };
+    return jsonRequest<{ member: CampaignMemberDTO }>(
+      `/campaigns/${segment(campaignId)}/members/${segment(userId)}`,
+      'PATCH',
+      input,
+    );
+  },
+
+  removeMember(
+    campaignId: string,
+    userId: string,
+  ): Promise<DeleteResponse> {
+    return jsonRequest<DeleteResponse>(
+      `/campaigns/${segment(campaignId)}/members/${segment(userId)}`,
       'DELETE',
     );
   },

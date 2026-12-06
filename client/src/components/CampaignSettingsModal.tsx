@@ -1,9 +1,12 @@
 /**
- * Campaign settings: identity, player permissions, invite + table-display
- * credentials and the ZIP export entry point (spec Section 4 campaigns routes).
+ * Campaign settings: identity, player permissions, the GM roster, invite +
+ * table-display credentials, the ZIP export entry point and the Danger Zone
+ * campaign deletion (spec Section 4 campaigns routes).
  *
  * `inviteCode` / `displayToken` only ever exist on GM projections, so the
  * credential panels disappear for players along with every mutation control.
+ * The members table (and its role/roster mutations) additionally requires a
+ * loaded `members` array; the owner row is always read-only.
  */
 
 import { useMemo, useState, type FormEvent } from 'react';
@@ -21,10 +24,16 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Trash2,
   User,
+  Users,
   X,
 } from 'lucide-react';
-import type { CampaignSummaryDTO } from '@rpg-manager/shared';
+import type {
+  CampaignMemberDTO,
+  CampaignSummaryDTO,
+  UserRole,
+} from '@rpg-manager/shared';
 import { ApiError, campaignsApi, exportImportApi } from '../api/client';
 
 export interface CampaignSettingsModalProps {
@@ -34,6 +43,17 @@ export interface CampaignSettingsModalProps {
   onUpdated: (campaign: CampaignSummaryDTO) => void;
   /** Opens the per-user BYOK AI settings modal; row hidden when omitted. */
   onOpenAiSettings?: () => void;
+  /**
+   * Campaign roster for the GM management table. The section is hidden
+   * entirely while undefined (members not loaded / non-GM projection).
+   */
+  members?: CampaignMemberDTO[];
+  /** Signed-in user id, used to tag the caller's own roster row. */
+  currentUserId?: string;
+  /** Notified after a successful member role change or removal. */
+  onMembersChanged?: () => void;
+  /** Notified after the campaign has been deleted (Danger Zone). */
+  onDeleted?: () => void;
 }
 
 function messageOf(error: unknown): string {
@@ -61,6 +81,10 @@ export function CampaignSettingsModal({
   onClose,
   onUpdated,
   onOpenAiSettings,
+  members,
+  currentUserId,
+  onMembersChanged,
+  onDeleted,
 }: CampaignSettingsModalProps) {
   const [name, setName] = useState(campaign.name);
   const [description, setDescription] = useState(campaign.description);
@@ -73,6 +97,11 @@ export function CampaignSettingsModal({
   const [busy, setBusy] = useState<'save' | 'invite' | 'display' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  /** Member row with a pending role/roster mutation. */
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
+  /** Danger Zone two-step guard for campaign deletion. */
+  const [confirmDeleteCampaign, setConfirmDeleteCampaign] = useState(false);
+  const [deletingCampaign, setDeletingCampaign] = useState(false);
 
   const displayUrl = useMemo(() => {
     if (!campaign.displayToken) return '';
@@ -132,6 +161,49 @@ export function CampaignSettingsModal({
       setError(messageOf(caught));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function changeMemberRole(
+    member: CampaignMemberDTO,
+    role: UserRole,
+  ): Promise<void> {
+    setBusyMemberId(member.userId);
+    setError(null);
+    try {
+      await campaignsApi.updateMemberRole(campaign.id, member.userId, role);
+      onMembersChanged?.();
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusyMemberId(null);
+    }
+  }
+
+  async function removeMember(member: CampaignMemberDTO): Promise<void> {
+    setBusyMemberId(member.userId);
+    setError(null);
+    try {
+      await campaignsApi.removeMember(campaign.id, member.userId);
+      onMembersChanged?.();
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setBusyMemberId(null);
+    }
+  }
+
+  async function deleteCampaign(): Promise<void> {
+    setDeletingCampaign(true);
+    setError(null);
+    try {
+      await campaignsApi.remove(campaign.id);
+      setConfirmDeleteCampaign(false);
+      onDeleted?.();
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      setDeletingCampaign(false);
     }
   }
 
@@ -286,6 +358,105 @@ export function CampaignSettingsModal({
               </section>
             ) : null}
 
+            {isGm && members !== undefined ? (
+              <section
+                className="tactical-panel-raised p-2.5"
+                aria-labelledby="campaign-members-heading"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <h3
+                    id="campaign-members-heading"
+                    className="tactical-label flex items-center gap-1.5"
+                  >
+                    <Users size={12} className="text-gm" aria-hidden="true" />
+                    Campaign Members
+                  </h3>
+                  <span className="font-mono text-[9px] text-ink-faint">
+                    {members.length} enlisted
+                  </span>
+                </div>
+                {members.length === 0 ? (
+                  <p className="text-[11px] text-ink-faint">
+                    No members have joined this campaign yet.
+                  </p>
+                ) : (
+                  <ul className="grid gap-1.5">
+                    {members.map((member) => {
+                      const isOwner = member.userId === campaign.ownerGmId;
+                      const isSelf =
+                        currentUserId !== undefined &&
+                        member.userId === currentUserId;
+                      const badge = isOwner
+                        ? 'Owner'
+                        : member.role === 'gm'
+                          ? 'GM'
+                          : 'Player';
+                      return (
+                        <li
+                          key={member.userId}
+                          className="flex flex-wrap items-center justify-between gap-2 border border-line bg-surface px-2 py-1.5"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate text-[12px] font-medium text-ink">
+                              {member.username}
+                            </span>
+                            {isSelf ? (
+                              <span className="text-[9px] tracking-wide text-ink-faint">
+                                you
+                              </span>
+                            ) : null}
+                            <span
+                              className={`tactical-badge ${
+                                member.role === 'gm' ? 'text-gm' : 'text-player'
+                              }`}
+                            >
+                              {badge}
+                            </span>
+                          </span>
+                          {isOwner ? (
+                            <span className="text-[10px] text-ink-faint">
+                              Owner GM
+                            </span>
+                          ) : (
+                            <span className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+                                disabled={busyMemberId !== null}
+                                onClick={() =>
+                                  void changeMemberRole(
+                                    member,
+                                    member.role === 'gm' ? 'player' : 'gm',
+                                  )
+                                }
+                              >
+                                {member.role === 'gm'
+                                  ? 'Set Player'
+                                  : 'Make Co-GM'}
+                              </button>
+                              <button
+                                type="button"
+                                className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1 text-danger"
+                                disabled={busyMemberId !== null}
+                                onClick={() => void removeMember(member)}
+                              >
+                                <Trash2 size={11} aria-hidden="true" />
+                                Remove
+                              </button>
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+                <p className="mt-1.5 text-[10px] text-ink-faint">
+                  Co-GMs share GM controls; the owner cannot be demoted or
+                  removed from the roster.
+                </p>
+              </section>
+            ) : null}
+
             {isGm ? (
               <>
                 <section className="tactical-panel-raised p-2.5">
@@ -419,6 +590,69 @@ export function CampaignSettingsModal({
                     <Download size={12} aria-hidden="true" />
                     Export Campaign (.zip)
                   </a>
+                </section>
+
+                <section
+                  className="rounded-xl border border-danger/40 bg-danger-soft/40 p-2.5"
+                  aria-labelledby="campaign-danger-heading"
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <h3
+                      id="campaign-danger-heading"
+                      className="tactical-label flex items-center gap-1.5 text-danger"
+                    >
+                      <AlertTriangle size={12} aria-hidden="true" />
+                      Danger Zone — Delete Campaign
+                    </h3>
+                    <span className="font-mono text-[9px] text-danger/70">
+                      irreversible
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="max-w-md text-[11px] leading-snug text-ink-dim">
+                      Permanently deletes the campaign with its scenes,
+                      entities, drawings, fog and assets. This cannot be
+                      undone.
+                    </p>
+                    {confirmDeleteCampaign ? (
+                      <span className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          className="tactical-btn min-h-0 border-danger/50 bg-danger-soft px-2.5 py-1 text-danger"
+                          disabled={deletingCampaign}
+                          onClick={() => void deleteCampaign()}
+                        >
+                          {deletingCampaign ? (
+                            <Loader2
+                              size={12}
+                              className="animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Trash2 size={12} aria-hidden="true" />
+                          )}
+                          Confirm Delete Campaign
+                        </button>
+                        <button
+                          type="button"
+                          className="tactical-btn min-h-0 px-2.5 py-1"
+                          disabled={deletingCampaign}
+                          onClick={() => setConfirmDeleteCampaign(false)}
+                        >
+                          Cancel
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="tactical-btn min-h-0 border-danger/50 px-2.5 py-1 text-danger"
+                        onClick={() => setConfirmDeleteCampaign(true)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        Delete Campaign
+                      </button>
+                    )}
+                  </div>
                 </section>
               </>
             ) : (

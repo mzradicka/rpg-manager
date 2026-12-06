@@ -15,8 +15,10 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { AccountModal } from './components/AccountModal';
 import { AuthScreen } from './components/AuthScreen';
 import { CampaignLobby } from './components/CampaignLobby';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LayoutShell } from './components/LayoutShell';
 import { TutorialModal, hasSeenTutorial } from './components/TutorialModal';
 import type { UserDTO } from '@rpg-manager/shared';
@@ -58,13 +60,19 @@ export function App() {
   // ever touching the session auth provider.
   const displayMatch = DISPLAY_PATTERN.exec(pathname);
   if (displayMatch) {
-    return <TableDisplayPage campaignId={decodeURIComponent(displayMatch[1]!)} />;
+    return (
+      <ErrorBoundary>
+        <TableDisplayPage campaignId={decodeURIComponent(displayMatch[1]!)} />
+      </ErrorBoundary>
+    );
   }
 
   return (
-    <AuthProvider>
-      <AuthenticatedApp pathname={pathname} navigate={navigate} />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <AuthenticatedApp pathname={pathname} navigate={navigate} />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -130,6 +138,7 @@ function LobbyView({
   navigate(next: string): void;
 }) {
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   useEffect(() => {
     if (!hasSeenTutorial()) setTutorialOpen(true);
@@ -139,6 +148,7 @@ function LobbyView({
     <LayoutShell
       user={user}
       onOpenLobby={() => navigate('/')}
+      onOpenAccount={() => setAccountOpen(true)}
       onLogout={onLogout}
       onOpenTutorial={() => setTutorialOpen(true)}
     >
@@ -149,6 +159,11 @@ function LobbyView({
         isOpen={tutorialOpen}
         defaultRole={user.role === 'player' ? 'player' : 'gm'}
         onClose={() => setTutorialOpen(false)}
+      />
+      <AccountModal
+        isOpen={accountOpen}
+        user={user}
+        onClose={() => setAccountOpen(false)}
       />
     </LayoutShell>
   );

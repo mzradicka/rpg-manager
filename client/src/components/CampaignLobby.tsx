@@ -20,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   Shield,
+  Trash2,
   Upload,
   User,
   Users,
@@ -47,6 +48,11 @@ export interface CampaignLobbyProps {
   onJoinCampaign?: (inviteCode: string) => Promise<unknown> | void;
   onImportCampaign?: (file: File) => Promise<unknown> | void;
   onRefresh?: () => Promise<unknown> | void;
+  /**
+   * Deletes a GM-owned campaign. Omitting it falls back to
+   * `campaignsApi.remove`; both paths refresh the roster afterwards.
+   */
+  onDeleteCampaign?: (campaign: CampaignSummaryDTO) => Promise<unknown> | void;
 }
 
 function messageOf(error: unknown): string {
@@ -89,6 +95,7 @@ export function CampaignLobby({
   onJoinCampaign,
   onImportCampaign,
   onRefresh,
+  onDeleteCampaign,
 }: CampaignLobbyProps) {
   const auth = useOptionalAuth();
   const role: UserRole = viewerRole ?? auth?.user?.role ?? 'player';
@@ -140,6 +147,10 @@ export function CampaignLobby({
     'create' | 'join' | 'import' | null
   >(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  /** Campaign id whose destructive confirm step is expanded. */
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  /** Campaign id currently being deleted (disables its controls). */
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
@@ -240,7 +251,25 @@ export function CampaignLobby({
       onOpenCampaign(campaign);
       return;
     }
-    window.location.assign(`/campaign/${campaign.id}`);
+    window.location.assign(`/campaigns/${campaign.id}`);
+  }
+
+  async function deleteCampaign(campaign: CampaignSummaryDTO) {
+    setDeletingId(campaign.id);
+    setActionError(null);
+    try {
+      if (onDeleteCampaign) {
+        await onDeleteCampaign(campaign);
+      } else {
+        await campaignsApi.remove(campaign.id);
+      }
+      setDeleteConfirmId(null);
+      await refresh();
+    } catch (caught) {
+      setActionError(messageOf(caught));
+    } finally {
+      setDeletingId(null);
+    }
   }
 
   return (
@@ -552,6 +581,11 @@ export function CampaignLobby({
                 );
                 const displayUrl = displayUrlFor(campaign);
                 const isLive = Boolean(campaign.activeSceneId);
+                const canDelete =
+                  canManage &&
+                  (!auth?.user || campaign.ownerGmId === auth.user.id);
+                const confirmDelete = deleteConfirmId === campaign.id;
+                const deleting = deletingId === campaign.id;
                 return (
                   <article
                     key={campaign.id}
@@ -707,6 +741,63 @@ export function CampaignLobby({
                               </button>
                             </div>
                           </div>
+                        </div>
+                      ) : null}
+
+                      {canDelete ? (
+                        <div className="border-t border-white/10 pt-2.5">
+                          {confirmDelete ? (
+                            <div
+                              role="alert"
+                              className="flex flex-wrap items-center justify-end gap-1.5"
+                            >
+                              <span className="mr-auto flex items-center gap-1 text-[10px] font-medium text-danger">
+                                <AlertTriangle
+                                  size={11}
+                                  aria-hidden="true"
+                                />
+                                Delete this campaign permanently?
+                              </span>
+                              <button
+                                type="button"
+                                className="tactical-btn min-h-0 border-danger/50 bg-danger-soft px-2.5 py-1 text-danger"
+                                disabled={deletingId !== null}
+                                onClick={() => void deleteCampaign(campaign)}
+                              >
+                                {deleting ? (
+                                  <Loader2
+                                    size={12}
+                                    className="animate-spin"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Trash2
+                                    size={12}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                Confirm Delete
+                              </button>
+                              <button
+                                type="button"
+                                className="tactical-btn min-h-0 px-2.5 py-1"
+                                disabled={deletingId !== null}
+                                onClick={() => setDeleteConfirmId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="glass-pill ml-auto flex h-7 items-center gap-1 px-2 text-[10px] font-medium text-danger/80 transition-colors hover:text-danger"
+                              title="Delete campaign"
+                              onClick={() => setDeleteConfirmId(campaign.id)}
+                            >
+                              <Trash2 size={11} aria-hidden="true" />
+                              Delete
+                            </button>
+                          )}
                         </div>
                       ) : null}
 

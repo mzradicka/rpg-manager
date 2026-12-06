@@ -33,6 +33,10 @@ export interface ServerConfig {
   maxUploadMb: number;
   /** Absolute path of the built SPA to serve statically. */
   clientDistDir: string;
+  /** Trust `X-Forwarded-*` headers from a reverse proxy. Default `true`. */
+  trustProxy: boolean;
+  /** Disable auth rate limiting. Defaults to `true` when `NODE_ENV=test`. */
+  disableRateLimit: boolean;
 }
 
 export interface LoadConfigOptions extends Partial<ServerConfig> {
@@ -129,6 +133,17 @@ export function loadConfig(options: LoadConfigOptions = {}): ServerConfig {
     process.cwd(),
   );
 
+  const defaultDisableRateLimit =
+    (env.NODE_ENV ?? process.env.NODE_ENV) === 'test';
+  const trustProxy =
+    options.trustProxy !== undefined
+      ? options.trustProxy
+      : parseBool(env.TRUST_PROXY, true);
+  const disableRateLimit =
+    options.disableRateLimit !== undefined
+      ? options.disableRateLimit
+      : parseBool(env.DISABLE_RATE_LIMIT, defaultDisableRateLimit);
+
   const config: ServerConfig = {
     port: parsePort(env.PORT, options.port ?? 3000),
     host: options.host ?? env.HOST ?? '0.0.0.0',
@@ -147,6 +162,8 @@ export function loadConfig(options: LoadConfigOptions = {}): ServerConfig {
       'MAX_UPLOAD_MB',
     ),
     clientDistDir,
+    trustProxy,
+    disableRateLimit,
   };
 
   return config;
