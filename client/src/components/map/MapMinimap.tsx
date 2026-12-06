@@ -1,12 +1,19 @@
 /**
- * Collapsible bottom-right minimap (spec Section 4.3, task-18).
+ * Collapsible bottom-right minimap (spec Section 4.2, task-22).
  *
  * Fits the whole `scene.width x scene.height` world into a fixed
- * `176x104` tactical inset: background colour, optional background art,
- * subtle quarter grid lines, scaled token dots and the live stage
+ * `176x104` frosted-glass inset: background colour, optional background
+ * art, subtle quarter grid lines, scaled token dots and the live stage
  * viewport rectangle. Pressing (or dragging across) the inset maps the
  * minimap pointer position back into clamped world coordinates and asks
  * the stage to centre that point, preserving the current zoom scale.
+ *
+ * The component renders as a right-aligned inline column; its host
+ * (`MapStage`) anchors it inside the bottom-right navigation dock. The
+ * toggle is a compact rounded glass pill that reads `Map Overview` while
+ * collapsed and `Minimap` while expanded. With `inlineToggle` the pill
+ * docks flush against the top of the inset panel (one continuous glass
+ * unit) instead of floating above it with a small gap.
  *
  * jsdom reports a `0x0` bounding rect, so the pointer mapping falls back
  * to the fixed `MINIMAP_WIDTH` / `MINIMAP_HEIGHT` (still relative to
@@ -30,6 +37,10 @@ export interface MapMinimapProps {
   viewport: MapViewport;
   stageSize: { width: number; height: number };
   displayToken?: string;
+  /** Start with the inset hidden, leaving only the toggle pill. */
+  defaultCollapsed?: boolean;
+  /** Dock the toggle flush against the inset panel instead of a floating pill. */
+  inlineToggle?: boolean;
   onNavigate: (nextViewport: MapViewport) => void;
 }
 
@@ -49,9 +60,11 @@ export function MapMinimap({
   viewport,
   stageSize,
   displayToken,
+  defaultCollapsed = false,
+  inlineToggle = false,
   onNavigate,
 }: MapMinimapProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(defaultCollapsed);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
 
@@ -178,21 +191,23 @@ export function MapMinimap({
   return (
     <div
       data-testid="map-minimap"
-      className="absolute bottom-2 right-2 z-20 flex flex-col items-end"
+      className="flex flex-col items-end"
     >
       <button
         type="button"
-        className="tactical-btn tactical-btn-ghost min-h-0 gap-1 px-1.5 py-0.5 text-[9px] tracking-[0.14em]"
+        className={`glass-surface flex h-7 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium tracking-wide text-slate-300 transition hover:text-white ${
+          collapsed || !inlineToggle ? 'rounded-full' : 'rounded-t-2xl border-b-0'
+        }`}
         aria-label={collapsed ? 'Expand minimap' : 'Collapse minimap'}
         aria-expanded={!collapsed}
         onClick={() => setCollapsed((open) => !open)}
       >
-        <MapIcon size={10} aria-hidden="true" />
-        Minimap
+        <MapIcon size={11} aria-hidden="true" />
+        {collapsed ? 'Map Overview' : 'Minimap'}
         {collapsed ? (
-          <ChevronUp size={10} aria-hidden="true" />
+          <ChevronUp size={11} aria-hidden="true" />
         ) : (
-          <ChevronDown size={10} aria-hidden="true" />
+          <ChevronDown size={11} aria-hidden="true" />
         )}
       </button>
 
@@ -200,7 +215,9 @@ export function MapMinimap({
         <div
           ref={surfaceRef}
           data-testid="minimap-surface"
-          className="relative mt-1 cursor-crosshair overflow-hidden border border-line"
+          className={`relative cursor-crosshair overflow-hidden rounded-2xl border border-white/10 shadow-2xl ${
+            inlineToggle ? '' : 'mt-1.5'
+          }`}
           style={{
             width: MINIMAP_WIDTH,
             height: MINIMAP_HEIGHT,
@@ -266,7 +283,7 @@ export function MapMinimap({
           <span
             data-testid="minimap-viewport-rect"
             aria-hidden="true"
-            className="pointer-events-none absolute border border-player/80 bg-player/10"
+            className="pointer-events-none absolute rounded-sm border border-sky-400/80 bg-sky-400/15"
             style={{
               left: viewRect.left,
               top: viewRect.top,

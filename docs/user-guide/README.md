@@ -1,7 +1,7 @@
 # rpg-manager — User & Self-Hosting Guide
 
-- **Date:** 2026-12-03 (updated 2026-12-04)
-- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs
+- **Date:** 2026-12-03 (updated 2026-12-06)
+- **Tags:** self-hosting, docker, ttrpg, gm-guide, table-display, ai-assistant, shortcuts, tutorial, minimap, token-icons, breadcrumbs, floating-glass, scene-filmstrip
 
 Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.
 
@@ -25,6 +25,7 @@ Setup, deployment, and gameplay guide for Game Masters and Players running self-
 9. **Tutorial: Running Your First 5-Minute Session**
 10. **AI Co-GM, Undo/Redo & Quality-of-Life Shortcuts**
 11. **Visual Navigation, Built-In Token Icons & Contextual Controls**
+12. **Floating Glass Workspace Layout**
 
 ## 1. Overview & Key Concepts
 
@@ -149,3 +150,11 @@ In **Campaign Settings**, click **Export Campaign (.zip)** to download a full po
 - **Map Minimap, Compass & Zoom HUD**: Use the bottom-right collapsible **Minimap** to click or drag across large maps, and the top-right HUD for compass orientation, scale bar, zoom controls, and **Fit**.
 - **Contextual Draw, Fog & Measure Sub-Bar**: Selecting any **Draw/Erase**, **Fog**, or **Measure** tool opens a persistent contextual sub-bar directly below the toolbar with stroke/color swatches, Reveal/Hide mode switches, brush radius slider, polygon Finish/Cancel buttons, and scale presets.
 - **Built-In 16-Preset Token & Entity Icons + HP Bars**: Entity cards display portraits or built-in SVG class/role icons with inline HP/resource mini-bars; open an entity sheet to pick from 16 built-in vector tokens when custom art is unavailable.
+
+
+## 12. Floating Glass Workspace Layout
+
+- **Full-Screen Map Stage**: Your active map now fills the entire screen beneath sleek frosted-glass floating controls.
+- **Top Pill Dock**: Click breadcrumbs to climb scene hierarchy, check **Live to Players** vs **GM Staging Only**, click **Push Live**, or open **Cast TV** and settings from one single dock.
+- **Left Tool Rail & Flyout**: Pick Select, Pan, Fog, Draw, Measure, Pin, Undo/Redo from the vertical left dock; tool options (Fog shapes/radius, Draw swatches/width, Measure presets) appear neatly beside the rail.
+- **Unified Right Drawer & Scene Filmstrip**: Switch between **Party**, **Scenes**, **Turns**, and **Co-GM AI** inside one collapsible right drawer, and jump across maps visually using the bottom scene thumbnail filmstrip.

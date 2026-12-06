@@ -1,7 +1,7 @@
 # rpg-manager — Developer & Architecture Wiki
 
-- **Date:** 2026-12-03 (updated 2026-12-04)
-- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons
+- **Date:** 2026-12-03 (updated 2026-12-06)
+- **Tags:** typescript, react-19, fastify, sqlite, websockets, konva, docker, byok-ai, undo-redo, ui-overhaul, minimap, token-icons, floating-glass, option-a
 
 Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.
 
@@ -22,6 +22,7 @@ Authoritative architecture, schema, WebSocket protocol, Konva rendering, and bui
 8. **Developer Tutorial: Adding a Custom Sheet Field Type**
 9. **BYOK AI Assistant & Undo/Redo Additions**
 10. **Visual Workspace, Navigation & Token Pack Overhaul**
+11. **Option A Floating Glass Canvas Redesign**
 
 ## 1. Technical Stack & Monorepo Layout
 
@@ -195,3 +196,11 @@ UI/UX upgrade across Auth, Lobby, Map canvas HUD, Entity cards, and MapToolbar (
 | `client/src/components/map/MapMinimap.tsx` | Interactive canvas navigator | Collapsible `176x104` overview with viewport frame and click/drag pan (`!readOnly`) |
 | `client/src/components/map/MapStage.tsx` & `SceneTreePanel.tsx` | Orientation HUD & scene thumbs | Top-right `map-compass-hud`, `map-scale-bar`, `map-zoom-controls`, plus `52x32` scene thumbnails with `LIVE`/`STAGED` borders |
 | `client/src/components/map/MapToolbar.tsx` & `CampaignWorkspace.tsx` | Contextual tools & breadcrumbs | `map-toolbar-context` sub-bar for Draw/Fog/Measure and clickable `scene-breadcrumb-bar` (`buildSceneAncestors`) with `LIVE FOR PLAYERS` / `GM STAGING ONLY` pills |
+
+
+## 11. Option A Floating Glass Canvas Redesign
+
+Replaced stacked top bars and dual opaque sidebars with an edge-to-edge Floating Glass Canvas workspace (`Issues #10-#13`), while keeping `shared/`, `server/`, and `TableDisplayPage` (`readOnly={true}`) strictly untouched.
+
+- **Design System (`client/src/index.css`)**: Added `.glass-surface`, `.glass-surface-strong`, `.glass-card`, `.glass-pill`, `.glass-chip`, and `.glass-seg` / `.glass-seg-tab` utilities, and refreshed `.tactical-*` primitives to rounded frosted obsidian glass.
+- **Shell & Workspace (`LayoutShell.tsx`, `CampaignWorkspace.tsx`)**: Added `variant="canvas"` on `LayoutShell`, full-viewport `MapStage`, single top floating pill dock (`scene-breadcrumb-bar` + `Push Live` + `Cast TV` + utilities), vertical left `MapToolbar` rail + contextual flyout (`map-toolbar-context`), single collapsible 4-tab right floating drawer (`Party | Scenes | Turns | AI`), bottom-left `DiceRollerPopover`, and bottom-center `scene-filmstrip`.

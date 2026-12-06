@@ -1,10 +1,11 @@
 /**
- * Task 15 workspace integration tests.
+ * Task 25 workspace integration tests.
  *
  * The full `CampaignWorkspace` mounts against a scriptable `FakeWebSocket`
  * campaign snapshot, a prop-recording `react-konva` mock and a stubbed REST
- * client, then verifies: collapsible sidebars with the Entities / AI Co-GM
- * tab switcher, reversible map mutations through the undo/redo stack
+ * client, then verifies: the collapsible right glass inspector drawer with
+ * its Party / Scenes / Turns / AI segmented tabs plus the bottom visual
+ * scene filmstrip, reversible map mutations through the undo/redo stack
  * (including the `Ctrl+Z` / `Ctrl+Y` / `V` / `H` / `M` shortcuts), the
  * GM token quick bar, HTML5 entity drops spawning UUID-keyed tokens, and the
  * first-run tutorial behaviour.
@@ -558,51 +559,99 @@ afterEach(() => {
 });
 
 /* --------------------------------------------------------------------------
- * Collapsible sidebars & inspector tabs
+ * Collapsible inspector drawer, segmented tabs & scene filmstrip
  * ------------------------------------------------------------------------ */
 
 describe('CampaignWorkspace integration', () => {
-  it('collapses and expands both sidebars and switches the inspector tabs', async () => {
-    renderWorkspace();
+  it('drives the drawer tabs, collapse toggle and the scene filmstrip', async () => {
+    const emberHollow = makeSummary({
+      id: 'scene-2',
+      name: 'Ember Hollow',
+      sortOrder: 1,
+    });
+    const { sent } = renderWorkspace({
+      state: makeState({ scenes: [makeSummary(), emberHollow] }),
+    });
 
-    // Both sidebars start open: scene tree + entity roster are live.
-    expect(screen.getByRole('button', { name: /new scene/i })).toBeInTheDocument();
+    // The drawer starts open on the Party tab with the live roster.
+    expect(screen.getByTestId('inspector-drawer')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Party' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     expect(screen.getByLabelText('Search entities')).toBeInTheDocument();
-    expect(
-      screen.getByRole('tab', { name: 'Entities' }),
-    ).toHaveAttribute('aria-selected', 'true');
 
-    // Entities -> AI Co-GM swaps the roster for the BYOK setup card.
-    fireEvent.click(screen.getByRole('tab', { name: 'AI Co-GM' }));
+    // Scenes swaps in the hierarchical tree with its New Scene trigger.
+    fireEvent.click(screen.getByRole('tab', { name: 'Scenes' }));
+    expect(screen.getByRole('button', { name: /new scene/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Search entities')).not.toBeInTheDocument();
+
+    // Turns swaps in the initiative tracker.
+    fireEvent.click(screen.getByRole('tab', { name: 'Turns' }));
+    expect(
+      screen.getByRole('heading', { name: 'Turn Tracker' }),
+    ).toBeInTheDocument();
+
+    // AI swaps in the unconfigured BYOK assistant...
+    fireEvent.click(screen.getByRole('tab', { name: 'AI' }));
     expect(
       await screen.findByText(/AI Co-GM is not configured/i),
     ).toBeInTheDocument();
-    expect(screen.queryByLabelText('Search entities')).not.toBeInTheDocument();
 
-    // ...and back to the roster.
-    fireEvent.click(screen.getByRole('tab', { name: 'Entities' }));
+    // ...and Party restores the roster.
+    fireEvent.click(screen.getByRole('tab', { name: 'Party' }));
     expect(screen.getByLabelText('Search entities')).toBeInTheDocument();
     expect(
       screen.queryByText(/AI Co-GM is not configured/i),
     ).not.toBeInTheDocument();
 
-    // Collapsing the left sidebar parks a slim expand rail.
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse left sidebar' }));
-    expect(
-      screen.queryByRole('button', { name: /new scene/i }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand left sidebar' }));
-    expect(screen.getByRole('button', { name: /new scene/i })).toBeInTheDocument();
-
-    // Collapsing the right sidebar removes the tabs until re-expanded.
-    fireEvent.click(screen.getByRole('button', { name: 'Collapse right sidebar' }));
-    expect(
-      screen.queryByRole('tab', { name: 'AI Co-GM' }),
-    ).not.toBeInTheDocument();
+    // Collapsing the drawer parks a single expand pill; expanding restores
+    // the drawer with the Party tab still selected.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Collapse inspector drawer' }),
+    );
+    expect(screen.queryByTestId('inspector-drawer')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Party' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Search entities')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand right sidebar' }));
-    expect(screen.getByRole('tab', { name: 'AI Co-GM' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Search entities')).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Expand inspector drawer' }),
+    );
+    expect(screen.getByTestId('inspector-drawer')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Party' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+
+    // The bottom filmstrip lists the campaign scenes as ordered thumbnail
+    // pills (sortOrder then name) with the GM quick-create trigger last.
+    const filmstrip = screen.getByTestId('scene-filmstrip');
+    expect(
+      screen.getByRole('navigation', { name: 'Scene filmstrip' }),
+    ).toBe(filmstrip);
+    expect(
+      within(filmstrip)
+        .getAllByRole('button')
+        .map((pill) => pill.getAttribute('aria-label')),
+    ).toEqual(['Raven Bridge', 'Ember Hollow', 'Quick create scene']);
+
+    // Clicking a pill switches the GM's staged scene over the socket.
+    fireEvent.click(
+      within(filmstrip).getByRole('button', { name: 'Ember Hollow' }),
+    );
+    expect(sent()).toContainEqual({
+      type: 'gm:watch_scene',
+      sceneId: 'scene-2',
+    });
+
+    // The GM `+` pill opens the drawer on Scenes with a fresh form.
+    fireEvent.click(
+      within(filmstrip).getByRole('button', { name: 'Quick create scene' }),
+    );
+    expect(screen.getByRole('tab', { name: 'Scenes' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(await screen.findByLabelText('Scene name')).toBeInTheDocument();
   });
 
   /* ----------------------------------------------------------------------

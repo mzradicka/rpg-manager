@@ -577,7 +577,7 @@ describe('MapStage empty state and read-only isolation', () => {
     expect(screen.getByTestId('map-empty-compass')).toBeInTheDocument();
     expect(screen.getByText('No scene loaded')).toBeInTheDocument();
     expect(
-      screen.getByText('Create or select a scene in the left panel'),
+      screen.getByText('Create or select a scene in the Scenes tab or filmstrip'),
     ).toBeInTheDocument();
   });
 
@@ -591,7 +591,7 @@ describe('MapStage empty state and read-only isolation', () => {
     expect(container.querySelector('img')).toBeNull();
     expect(screen.queryByTestId('map-empty-compass')).toBeNull();
     expect(
-      screen.queryByText('Create or select a scene in the left panel'),
+      screen.queryByText('Create or select a scene in the Scenes tab or filmstrip'),
     ).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });

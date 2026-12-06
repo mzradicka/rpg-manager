@@ -1,8 +1,9 @@
 /**
- * Entity roster panel: dense searchable list with template metadata,
- * framed tactical icons (portrait asset -> built-in `_icon` preset ->
- * category default + initials), an auto-detected resource mini-bar,
- * visibility pills and GM quick actions (spec Section 4 entities routes).
+ * Entity roster panel: Option A glass sub-panel inside the floating drawer.
+ * Dense searchable list with template metadata, framed tactical icons
+ * (portrait asset -> built-in `_icon` preset -> category default + initials),
+ * an auto-detected resource mini-bar, visibility pills and GM quick actions
+ * (spec Section 4 entities routes).
  */
 
 import { useMemo, useState, type DragEvent } from 'react';
@@ -67,7 +68,7 @@ const CATEGORY_TONE: Record<EntityCategory, string> = {
   custom: 'text-ink-faint',
 };
 
-/** Left strip colour on each roster row, keyed by entity category. */
+/** Left strip colour on each roster card, keyed by entity category. */
 const CATEGORY_STRIP: Record<EntityCategory, string> = {
   character: 'border-l-player',
   npc: 'border-l-gm',
@@ -238,10 +239,10 @@ export function EntityListPanel({
 
   return (
     <section
-      className="tactical-panel flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col bg-transparent"
       aria-labelledby="entity-list-heading"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-2.5 py-2">
         <h2
           id="entity-list-heading"
           className="flex items-center gap-1.5 text-sm font-semibold"
@@ -253,7 +254,7 @@ export function EntityListPanel({
           <span className="flex shrink-0 items-center gap-1">
             <button
               type="button"
-              className="tactical-btn min-h-0 px-2 py-1"
+              className="tactical-btn min-h-0 rounded-full px-2.5 py-1"
               title="Manage entity templates"
               aria-label="Manage entity templates"
               onClick={onOpenTemplates}
@@ -263,7 +264,7 @@ export function EntityListPanel({
             </button>
             <button
               type="button"
-              className="tactical-btn tactical-btn-gm min-h-0 px-2 py-1"
+              className="tactical-btn tactical-btn-gm min-h-0 rounded-full px-2.5 py-1"
               title="Create entity"
               onClick={onCreateEntity}
             >
@@ -274,16 +275,16 @@ export function EntityListPanel({
         ) : null}
       </div>
 
-      <div className="grid gap-2 border-b border-line bg-surface/60 px-2.5 py-2">
+      <div className="grid gap-2 border-b border-white/10 px-2.5 py-2">
         <div className="relative">
           <Search
             size={12}
-            className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-faint"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-faint"
             aria-hidden="true"
           />
           <input
             aria-label="Search entities"
-            className="tactical-input min-h-0 py-1 pl-7 pr-7 text-[12px]"
+            className="w-full min-h-0 rounded-xl border border-white/10 bg-white/[0.05] py-1.5 pl-8 pr-8 text-[12px] text-ink transition-colors placeholder:text-ink-faint hover:border-white/20 focus:border-player/60 focus:outline-none focus:ring-2 focus:ring-player/20"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search name, tag or template…"
@@ -291,7 +292,7 @@ export function EntityListPanel({
           {query ? (
             <button
               type="button"
-              className="tactical-btn tactical-btn-ghost absolute right-0.5 top-1/2 min-h-0 -translate-y-1/2 px-1 py-0.5"
+              className="absolute right-1 top-1/2 -translate-y-1/2 rounded-full p-1 text-ink-faint transition-colors hover:bg-white/10 hover:text-ink"
               aria-label="Clear entity search"
               title="Clear search"
               onClick={() => setQuery('')}
@@ -314,8 +315,10 @@ export function EntityListPanel({
                 type="button"
                 role="radio"
                 aria-checked={active}
-                className={`tactical-btn min-h-0 px-1.5 py-0.5 text-[10px] ${
-                  active ? 'tactical-btn-gm' : 'tactical-btn-ghost'
+                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-wide transition-colors ${
+                  active
+                    ? 'border-gm/50 bg-gm/15 text-gm'
+                    : 'border-white/10 bg-white/[0.04] text-ink-dim hover:bg-white/[0.08] hover:text-ink'
                 }`}
                 onClick={() => setFilter(option.id)}
               >
@@ -327,10 +330,10 @@ export function EntityListPanel({
         </div>
       </div>
 
-      <ul className="min-h-0 flex-1 overflow-y-auto">
+      <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1.5 py-2">
         {rows.length === 0 ? (
-          <li className="px-3 py-8 text-center">
-            <div className="font-mono text-[11px] tracking-wide text-ink-dim uppercase">
+          <li className="rounded-[14px] border border-dashed border-white/10 bg-white/[0.02] px-3 py-8 text-center">
+            <div className="text-[11px] font-semibold tracking-wide text-ink-dim">
               {entities.length === 0 ? 'No entities yet' : 'No match in roster'}
             </div>
             {isGm ? (
@@ -346,7 +349,7 @@ export function EntityListPanel({
                 {entities.length === 0 ? (
                   <button
                     type="button"
-                    className="tactical-btn tactical-btn-gm mt-3 min-h-0 px-2.5 py-1"
+                    className="tactical-btn tactical-btn-gm mt-3 min-h-0 rounded-full px-2.5 py-1"
                     onClick={onCreateEntity}
                   >
                     <Plus size={12} aria-hidden="true" />
@@ -375,9 +378,9 @@ export function EntityListPanel({
                 data-entity-id={entity.id}
                 draggable={isGm}
                 onDragStart={(event) => handleEntityDragStart(event, entity)}
-                className={`flex items-center gap-1.5 border-b border-l-2 border-line/60 ${
+                className={`flex items-center gap-1.5 rounded-[14px] border border-white/10 bg-white/[0.045] border-l-2 ${
                   CATEGORY_STRIP[entity.category] ?? 'border-l-line'
-                } px-1.5 py-1 last:border-b-0 hover:bg-panel-raised/60 ${
+                } px-1.5 py-1.5 transition-colors hover:bg-white/[0.08] ${
                   isGm ? 'cursor-grab active:cursor-grabbing' : ''
                 }`}
               >
@@ -394,7 +397,7 @@ export function EntityListPanel({
                   onClick={() => onSelectEntity(entity)}
                   title={`Open ${entity.name}`}
                 >
-                  <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden border border-line-strong bg-surface">
+                  <span className="relative flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white/20 bg-white/[0.04]">
                     {entity.portraitAssetId ? (
                       <img
                         src={assetsApi.url(entity.portraitAssetId)}
@@ -431,19 +434,19 @@ export function EntityListPanel({
                     </span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-1">
                       <span
-                        className={`tactical-badge ${CATEGORY_TONE[entity.category]}`}
+                        className={`tactical-badge rounded-full ${CATEGORY_TONE[entity.category]}`}
                       >
                         {entity.category.toUpperCase()}
                       </span>
                       <span
-                        className={`tactical-badge ${pill.className}`}
+                        className={`tactical-badge rounded-full ${pill.className}`}
                         title={`Visibility: ${entity.visibilityMode}`}
                       >
                         {pill.label}
                       </span>
                       {entity.visibleOnDisplay ? (
                         <span
-                          className="tactical-badge text-success"
+                          className="tactical-badge rounded-full text-success"
                           title="Visible on table display"
                         >
                           TV
@@ -459,7 +462,10 @@ export function EntityListPanel({
                         </span>
                       )}
                       {mine ? (
-                        <span className="tactical-badge text-player" title="Yours">
+                        <span
+                          className="tactical-badge rounded-full text-player"
+                          title="Yours"
+                        >
                           <User size={8} aria-hidden="true" />
                           MINE
                         </span>
@@ -467,7 +473,7 @@ export function EntityListPanel({
                     </span>
                     {resource ? (
                       <span
-                        className="mt-0.5 flex items-center gap-1"
+                        className="mt-0.5 flex items-center gap-1.5"
                         title={`${resource.label}: ${resource.current}/${resource.max}`}
                       >
                         <span className="font-mono text-[8px] uppercase tracking-wider text-ink-faint">
@@ -479,10 +485,10 @@ export function EntityListPanel({
                           aria-valuenow={Math.round(resource.ratio * 100)}
                           aria-valuemin={0}
                           aria-valuemax={100}
-                          className="h-1 w-14 shrink-0 overflow-hidden border border-line bg-surface"
+                          className="h-[5px] w-14 shrink-0 overflow-hidden rounded-full bg-black/40 ring-1 ring-white/10"
                         >
                           <span
-                            className={`block h-full ${resourceFillClass(resource.ratio)}`}
+                            className={`block h-full rounded-full ${resourceFillClass(resource.ratio)}`}
                             style={{ width: `${Math.round(resource.ratio * 100)}%` }}
                           />
                         </span>
@@ -497,7 +503,7 @@ export function EntityListPanel({
                 <span className="flex shrink-0 items-center gap-0.5">
                   <button
                     type="button"
-                    className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                    className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5"
                     title={`Open ${entity.name} sheet`}
                     aria-label={`Open ${entity.name} sheet`}
                     onClick={() => onSelectEntity(entity)}
@@ -509,7 +515,7 @@ export function EntityListPanel({
                       {onSpawnToken ? (
                         <button
                           type="button"
-                          className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                          className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5"
                           title="Place token on active scene"
                           aria-label={`Place ${entity.name} token`}
                           onClick={() => onSpawnToken(entity)}
@@ -520,7 +526,7 @@ export function EntityListPanel({
                       {onOpenVisibility ? (
                         <button
                           type="button"
-                          className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                          className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5"
                           title={`Visibility: ${entity.name}`}
                           aria-label={`Visibility for ${entity.name}`}
                           onClick={() => onOpenVisibility(entity)}
@@ -537,7 +543,7 @@ export function EntityListPanel({
         )}
       </ul>
 
-      <footer className="flex items-center justify-between border-t border-line px-2.5 py-1.5 font-mono text-[9px] tracking-wide text-ink-faint uppercase">
+      <footer className="flex items-center justify-between border-t border-white/10 px-2.5 py-1.5 font-mono text-[9px] tracking-wide text-ink-faint uppercase">
         <span className="flex items-center gap-1">
           <Shield size={10} className={isGm ? 'text-gm' : 'text-ink-faint'} aria-hidden="true" />
           {rows.length}/{entities.length} entities

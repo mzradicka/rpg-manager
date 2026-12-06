@@ -1,5 +1,6 @@
 /**
- * Initiative turn tracker (spec Section 3 `TurnTrackerState`).
+ * Initiative turn tracker (spec Section 3 `TurnTrackerState`), restyled as an
+ * Option A glass sub-panel for the floating drawer.
  *
  * Labels, initiative numbers and ordering are campaign data, never hardcoded
  * rules. GM controls (round, sorting, next/prev, visibility toggles) are hidden
@@ -132,10 +133,10 @@ export function TurnTrackerPanel({
 
   return (
     <section
-      className="tactical-panel flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col bg-transparent"
       aria-labelledby="turn-tracker-heading"
     >
-      <div className="flex items-center justify-between gap-2 border-b border-line px-2.5 py-2">
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-2.5 py-2">
         <h2
           id="turn-tracker-heading"
           className="flex items-center gap-1.5 text-sm font-semibold"
@@ -146,7 +147,7 @@ export function TurnTrackerPanel({
         {isGm ? (
           <button
             type="button"
-            className="tactical-btn min-h-0 px-2 py-1"
+            className="tactical-btn min-h-0 rounded-full px-2.5 py-1"
             title="Sort entries by initiative"
             onClick={() => write(sortEntries(tracker.entries))}
           >
@@ -156,14 +157,14 @@ export function TurnTrackerPanel({
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-line bg-surface/60 px-2.5 py-2">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-white/10 px-2.5 py-2">
         {isGm ? (
           <>
             <span className="tactical-label">Round</span>
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1.5 py-0.5"
                 aria-label="Previous round"
                 title="Previous round"
                 disabled={tracker.round <= 1}
@@ -176,7 +177,7 @@ export function TurnTrackerPanel({
               <input
                 type="number"
                 aria-label="Round number"
-                className="tactical-input min-h-0 w-16 py-0.5 text-center tnum"
+                className="w-16 min-h-0 rounded-xl border border-white/10 bg-white/[0.05] py-0.5 text-center text-[12px] text-ink transition-colors hover:border-white/20 focus:border-player/60 focus:outline-none focus:ring-2 focus:ring-player/20 tnum"
                 value={tracker.round}
                 min={1}
                 onChange={(event) => {
@@ -191,7 +192,7 @@ export function TurnTrackerPanel({
               />
               <button
                 type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1.5 py-0.5"
                 aria-label="Next round"
                 title="Next round"
                 onClick={() => onChange({ ...tracker, round: tracker.round + 1 })}
@@ -203,7 +204,7 @@ export function TurnTrackerPanel({
             <span className="ml-auto flex items-center gap-1">
               <button
                 type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+                className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-2 py-0.5"
                 title="Previous turn"
                 aria-label="Previous turn"
                 disabled={ordered.length === 0}
@@ -213,7 +214,7 @@ export function TurnTrackerPanel({
               </button>
               <button
                 type="button"
-                className="tactical-btn tactical-btn-gm min-h-0 px-1.5 py-0.5"
+                className="tactical-btn tactical-btn-gm min-h-0 rounded-full px-2 py-0.5"
                 title="Next turn"
                 aria-label="Next turn"
                 disabled={ordered.length === 0}
@@ -228,7 +229,7 @@ export function TurnTrackerPanel({
             <span className="tactical-label">Round</span>
             <span className="tnum text-ink">{tracker.round}</span>
             {activeIndex >= 0 ? (
-              <span className="tactical-badge ml-auto text-gm">
+              <span className="tactical-badge ml-auto rounded-full text-gm">
                 {ordered[activeIndex]?.label}
               </span>
             ) : null}
@@ -237,11 +238,11 @@ export function TurnTrackerPanel({
       </div>
 
       {isGm ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-2.5 py-1.5">
           <label className="flex items-center gap-1.5 text-[10px] text-ink-dim">
             <input
               type="checkbox"
-              className="h-3.5 w-3.5 accent-sky-400"
+              className="h-3.5 w-3.5 rounded accent-sky-400"
               checked={tracker.visibleToPlayers}
               onChange={(event) =>
                 onChange({ ...tracker, visibleToPlayers: event.target.checked })
@@ -252,7 +253,7 @@ export function TurnTrackerPanel({
           <label className="flex items-center gap-1.5 text-[10px] text-ink-dim">
             <input
               type="checkbox"
-              className="h-3.5 w-3.5 accent-amber-500"
+              className="h-3.5 w-3.5 rounded accent-amber-500"
               checked={tracker.visibleOnDisplay}
               onChange={(event) =>
                 onChange({ ...tracker, visibleOnDisplay: event.target.checked })
@@ -262,7 +263,7 @@ export function TurnTrackerPanel({
           </label>
           <button
             type="button"
-            className="tactical-btn tactical-btn-ghost ml-auto min-h-0 px-2 py-0.5"
+            className="tactical-btn tactical-btn-ghost ml-auto min-h-0 rounded-full px-2.5 py-0.5"
             onClick={() => setAdding((current) => !current)}
           >
             {adding ? <X size={11} aria-hidden="true" /> : <Plus size={11} aria-hidden="true" />}
@@ -273,12 +274,12 @@ export function TurnTrackerPanel({
 
       {isGm && adding ? (
         <form
-          className="grid gap-1.5 border-b border-line bg-panel-raised/40 px-2.5 py-2 sm:grid-cols-[minmax(0,1fr)_90px_minmax(0,1fr)_auto]"
+          className="grid gap-1.5 border-b border-white/10 bg-white/[0.02] px-2.5 py-2 sm:grid-cols-[minmax(0,1fr)_90px_minmax(0,1fr)_auto]"
           onSubmit={addEntry}
         >
           <input
             aria-label="Entry label"
-            className="tactical-input min-h-0 py-1 text-[12px]"
+            className="min-h-0 rounded-xl border border-white/10 bg-white/[0.05] px-2 py-1 text-[12px] text-ink transition-colors placeholder:text-ink-faint hover:border-white/20 focus:border-player/60 focus:outline-none focus:ring-2 focus:ring-player/20"
             value={label}
             placeholder="Kaelen Vos"
             onChange={(event) => setLabel(event.target.value)}
@@ -286,14 +287,14 @@ export function TurnTrackerPanel({
           <input
             type="number"
             aria-label="Entry initiative"
-            className="tactical-input min-h-0 py-1 text-right tnum"
+            className="min-h-0 rounded-xl border border-white/10 bg-white/[0.05] px-2 py-1 text-right text-[12px] text-ink transition-colors placeholder:text-ink-faint hover:border-white/20 focus:border-player/60 focus:outline-none focus:ring-2 focus:ring-player/20 tnum"
             value={initiative}
             placeholder="+12"
             onChange={(event) => setInitiative(event.target.value)}
           />
           <select
             aria-label="Entry entity"
-            className="tactical-input min-h-0 py-1"
+            className="min-h-0 rounded-xl border border-white/10 bg-white/[0.05] px-2 py-1 text-[12px] text-ink transition-colors hover:border-white/20 focus:border-player/60 focus:outline-none focus:ring-2 focus:ring-player/20"
             value={entityId}
             onChange={(event) => setEntityId(event.target.value)}
           >
@@ -304,17 +305,20 @@ export function TurnTrackerPanel({
               </option>
             ))}
           </select>
-          <button type="submit" className="tactical-btn tactical-btn-gm min-h-0 px-2 py-1">
+          <button
+            type="submit"
+            className="tactical-btn tactical-btn-gm min-h-0 rounded-full px-2.5 py-1"
+          >
             <Plus size={11} aria-hidden="true" />
             Add
           </button>
         </form>
       ) : null}
 
-      <ol className="min-h-0 flex-1 overflow-y-auto">
+      <ol className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1.5 py-2">
         {visible.length === 0 ? (
-          <li className="px-3 py-7 text-center">
-            <div className="font-mono text-[11px] tracking-wide text-ink-dim uppercase">
+          <li className="rounded-[14px] border border-dashed border-white/10 bg-white/[0.02] px-3 py-7 text-center">
+            <div className="text-[11px] font-semibold tracking-wide text-ink-dim uppercase">
               Initiative empty
             </div>
             <p className="mt-1 text-[11px] text-ink-faint">
@@ -331,8 +335,10 @@ export function TurnTrackerPanel({
               <li
                 key={entry.id}
                 data-entry-id={entry.id}
-                className={`flex items-center gap-1.5 border-b border-line/60 px-1.5 py-1 last:border-b-0 ${
-                  active ? 'bg-gm-soft' : 'hover:bg-panel-raised/50'
+                className={`flex items-center gap-1.5 rounded-[14px] border px-2 py-1.5 transition-colors ${
+                  active
+                    ? 'border-gm/40 bg-gm/[0.12]'
+                    : 'border-white/10 bg-white/[0.045] hover:bg-white/[0.08]'
                 }`}
               >
                 <span className="w-5 shrink-0 text-right font-mono text-[9px] text-ink-faint tnum">
@@ -342,7 +348,7 @@ export function TurnTrackerPanel({
                   <input
                     type="number"
                     aria-label={`Initiative for ${entry.label}`}
-                    className="tactical-input min-h-0 w-14 shrink-0 py-0.5 text-right tnum"
+                    className="w-14 min-h-0 shrink-0 rounded-xl border border-white/10 bg-white/[0.05] px-1 py-0.5 text-right text-[12px] text-ink transition-colors hover:border-white/20 focus:border-player/60 focus:outline-none focus:ring-2 focus:ring-player/20 tnum"
                     value={entry.initiative}
                     onChange={(event) => {
                       const parsed = Number(event.target.value);
@@ -375,13 +381,15 @@ export function TurnTrackerPanel({
                   ) : null}
                 </button>
                 {active ? (
-                  <span className="tactical-badge shrink-0 text-gm">NOW</span>
+                  <span className="tactical-badge shrink-0 rounded-full text-gm">
+                    NOW
+                  </span>
                 ) : null}
                 {isGm ? (
                   <span className="flex shrink-0 items-center gap-0.5">
                     <button
                       type="button"
-                      className={`tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 ${
+                      className={`tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5 ${
                         entry.visibleToPlayers ? 'text-player' : 'text-ink-faint'
                       }`}
                       title={
@@ -404,7 +412,7 @@ export function TurnTrackerPanel({
                     </button>
                     <button
                       type="button"
-                      className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 text-danger"
+                      className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5 text-danger"
                       title="Remove entry"
                       aria-label={`Remove ${entry.label}`}
                       onClick={() =>
@@ -421,7 +429,7 @@ export function TurnTrackerPanel({
         )}
       </ol>
 
-      <footer className="flex items-center justify-between border-t border-line px-2.5 py-1.5 font-mono text-[9px] tracking-wide text-ink-faint uppercase">
+      <footer className="flex items-center justify-between border-t border-white/10 px-2.5 py-1.5 font-mono text-[9px] tracking-wide text-ink-faint uppercase">
         <span className="flex items-center gap-1">
           <Users size={10} aria-hidden="true" />
           {tracker.entries.length} combatant{tracker.entries.length === 1 ? '' : 's'}

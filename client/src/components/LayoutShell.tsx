@@ -33,6 +33,12 @@ export interface LayoutShellProps {
   onOpenLobby?: () => void;
   onOpenTutorial?: () => void;
   onLogout?: () => void;
+  /**
+   * `'bar'` (default) renders the frosted utility header. `'canvas'` renders
+   * a full-bleed `100vw × 100vh` shell with no header row, used by the
+   * Floating Glass Canvas workspace.
+   */
+  variant?: 'bar' | 'canvas';
 }
 
 const STATUS_META: Record<
@@ -76,6 +82,7 @@ export function LayoutShell({
   onOpenLobby,
   onOpenTutorial,
   onLogout,
+  variant = 'bar',
 }: LayoutShellProps) {
   const auth = useOptionalAuth();
   const currentUser = user === undefined ? auth?.user ?? null : user;
@@ -105,38 +112,44 @@ export function LayoutShell({
     if (auth) await auth.logout();
   }
 
+  if (variant === 'canvas') {
+    return (
+      <div className="h-screen w-screen overflow-hidden bg-canvas text-ink">
+        {children}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-canvas text-ink">
       <header
-        className="flex items-center justify-between border-b border-line bg-surface px-3"
-        style={{ height: 44, minHeight: 44 }}
+        className="glass-surface relative z-30 flex items-center justify-between gap-3 border-x-0 border-t-0 border-b border-white/10 px-4"
+        style={{ height: 52, minHeight: 52 }}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
             onClick={handleLobby}
-            className="flex shrink-0 items-center gap-2"
+            className="flex shrink-0 items-center gap-2 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-player/50"
             title="Back to campaign lobby"
           >
-            <span className="flex h-6 items-center border border-gm/70 bg-gm-soft px-1.5 font-mono text-[10px] font-bold tracking-[0.12em] text-gm">
-              RPG
-            </span>
-            <span className="hidden font-mono text-[10px] font-semibold tracking-[0.16em] text-ink-dim uppercase sm:inline">
-              Manager
+            <span className="glass-pill flex h-8 items-center gap-1.5 px-3 text-[11px] font-semibold tracking-wide text-gm">
+              <Shield size={12} aria-hidden="true" />
+              RPG Manager
             </span>
           </button>
 
           <span
-            className="h-4 w-px shrink-0 bg-line"
+            className="h-4 w-px shrink-0 bg-white/10"
             aria-hidden="true"
           />
 
           <nav
-            className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]"
+            className="flex min-w-0 items-center gap-1.5 text-[11px]"
             aria-label="Breadcrumb"
           >
             {crumbs.length === 0 ? (
-              <span className="tracking-[0.12em] text-ink-faint uppercase">
+              <span className="glass-chip px-2 py-1 tracking-wide text-ink-faint">
                 Lobby
               </span>
             ) : (
@@ -155,8 +168,8 @@ export function LayoutShell({
                   <span
                     className={
                       index === crumbs.length - 1
-                        ? 'truncate tracking-wide text-ink'
-                        : 'truncate tracking-wide text-ink-dim'
+                        ? 'truncate font-medium text-ink'
+                        : 'truncate text-ink-dim'
                     }
                   >
                     {crumb}
@@ -167,14 +180,14 @@ export function LayoutShell({
           </nav>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
           {actions}
 
           {onOpenTutorial ? (
             <button
               type="button"
               onClick={onOpenTutorial}
-              className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+              className="glass-pill flex h-8 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
               title="Open Tutorial (?)"
               aria-label="Tutorial"
             >
@@ -184,7 +197,7 @@ export function LayoutShell({
           ) : null}
 
           <span
-            className={`flex items-center gap-1.5 border border-line bg-canvas px-1.5 py-0.5 font-mono text-[9px] tracking-[0.1em] uppercase ${status.text}`}
+            className={`glass-pill flex h-8 items-center gap-1.5 px-3 text-[10px] font-medium tracking-wide ${status.text}`}
             title={`Connection: ${status.label}`}
             role="status"
             aria-label={`Connection status: ${status.label}`}
@@ -196,8 +209,10 @@ export function LayoutShell({
 
           {currentUser ? (
             <span
-              className={`tactical-badge ${
-                currentUser.role === 'gm' ? 'text-gm' : 'text-player'
+              className={`tactical-badge gap-1.5 ${
+                currentUser.role === 'gm'
+                  ? 'text-gm'
+                  : 'text-player'
               }`}
               title={`${currentUser.username} (${currentUser.role})`}
             >
@@ -211,7 +226,7 @@ export function LayoutShell({
           ) : null}
 
           {currentUser ? (
-            <span className="hidden max-w-[140px] truncate font-mono text-[10px] text-ink-dim md:inline">
+            <span className="hidden max-w-[140px] truncate text-[11px] text-ink-dim md:inline">
               {currentUser.username}
             </span>
           ) : null}
@@ -219,7 +234,7 @@ export function LayoutShell({
           <button
             type="button"
             onClick={handleLobby}
-            className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+            className="glass-pill flex h-8 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
             title="Campaign lobby"
             aria-label="Campaign lobby"
           >
@@ -230,7 +245,7 @@ export function LayoutShell({
           <button
             type="button"
             onClick={() => void handleLogout()}
-            className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+            className="glass-pill flex h-8 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
             title="Sign out"
             aria-label="Sign out"
           >
@@ -240,7 +255,7 @@ export function LayoutShell({
         </div>
       </header>
 
-      <main className="min-h-[calc(100vh-44px)]">{children}</main>
+      <main className="min-h-[calc(100vh-52px)]">{children}</main>
     </div>
   );
 }

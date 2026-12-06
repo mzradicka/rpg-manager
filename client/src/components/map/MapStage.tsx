@@ -426,6 +426,13 @@ export interface MapStageProps {
   onOpenPinScene?(pin: MapPinDTO): void;
   onOpenPinEntity?(pin: MapPinDTO): void;
   onEditPin?(pin: MapPinDTO): void;
+  /**
+   * Extra right offset (px) for the top-right compass pill and the
+   * bottom-right minimap so both clear an open inspector drawer.
+   */
+  rightInsetPx?: number;
+  /** Start the bottom-right minimap collapsed (workspace dock look). */
+  defaultMinimapCollapsed?: boolean;
 }
 
 const FIT_PADDING_FACTOR = 0.96;
@@ -460,6 +467,8 @@ export function MapStage({
   onOpenPinScene,
   onOpenPinEntity,
   onEditPin,
+  rightInsetPx = 0,
+  defaultMinimapCollapsed = false,
 }: MapStageProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<Konva.Stage | null>(null);
@@ -1500,14 +1509,16 @@ export function MapStage({
               draggable={false}
               className="pointer-events-none absolute inset-0 h-full w-full select-none object-cover opacity-30"
             />
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center">
-              <CompassRose size={88} testId="map-empty-compass" />
-              <div className="font-mono text-xs tracking-[0.18em] text-ink-faint uppercase">
-                No scene loaded
+            <div className="absolute inset-0 flex items-center justify-center px-6">
+              <div className="flex max-w-sm flex-col items-center gap-3 rounded-3xl glass-surface px-8 py-6 text-center">
+                <CompassRose size={72} testId="map-empty-compass" />
+                <div className="text-sm font-semibold tracking-wide text-ink">
+                  No scene loaded
+                </div>
+                <p className="text-[11px] leading-relaxed text-slate-400">
+                  Create or select a scene in the Scenes tab or filmstrip
+                </p>
               </div>
-              <p className="max-w-xs text-[11px] leading-relaxed text-ink-dim">
-                Create or select a scene in the left panel
-              </p>
             </div>
           </>
         )}
@@ -1769,117 +1780,131 @@ export function MapStage({
       {/* Read-only table displays show none of the interaction HUD. */}
       {!readOnly ? (
         <>
+          {/* Bottom-left coordinate pill. */}
           <div
             data-testid="map-hud"
-            className="pointer-events-none absolute bottom-2 left-2 z-20 flex max-w-[70%] items-center gap-2 border border-line bg-surface/90 px-2 py-1 font-mono text-[10px] tracking-[0.08em] text-ink-dim uppercase"
+            className="pointer-events-none absolute bottom-[74px] left-5 z-20 flex max-w-[70%] items-center gap-2 rounded-full glass-surface px-3 py-1 text-[11px] text-slate-300"
           >
-            <span className="truncate text-gm">{TOOL_HINTS[tool]}</span>
-            <span aria-hidden="true" className="text-line">
+            <span className="truncate font-medium text-gm">
+              {TOOL_HINTS[tool]}
+            </span>
+            <span aria-hidden="true" className="text-white/25">
               |
             </span>
-            <span data-testid="map-hud-cursor">
+            <span data-testid="map-hud-cursor" className="tnum">
               {cursorWorld
                 ? `${Math.round(cursorWorld.x)}, ${Math.round(cursorWorld.y)}`
                 : '—, —'}
             </span>
             {hudCellLabel ? (
-              <span data-testid="map-hud-cell">{hudCellLabel}</span>
+              <span data-testid="map-hud-cell" className="tnum">
+                {hudCellLabel}
+              </span>
             ) : null}
-            <span aria-hidden="true" className="text-line">
+            <span aria-hidden="true" className="text-white/25">
               |
             </span>
-            <span data-testid="map-hud-zoom">
+            <span data-testid="map-hud-zoom" className="tnum">
               {Math.round(viewport.scale * 100)}%
             </span>
           </div>
 
-          {/* Top-right compass HUD: rose, scale bar and zoom controls. */}
+          {/* Top-right compass & scale pill. */}
           <div
             data-testid="map-compass-hud"
-            className="absolute right-2 top-2 z-20 flex flex-col items-end gap-1.5 border border-line bg-surface/90 p-1.5"
+            className="absolute top-5 z-20 flex items-center gap-2.5 rounded-2xl glass-surface p-2"
+            style={{ right: 20 + rightInsetPx }}
           >
-            <CompassRose size={56} testId="map-compass-rose" />
+            <CompassRose size={48} testId="map-compass-rose" />
             <div
               data-testid="map-scale-bar"
-              className="flex flex-col items-end gap-0.5"
+              className="flex flex-col items-end gap-1 pb-1"
             >
-              <span className="font-mono text-[9px] tracking-[0.08em] text-ink-dim uppercase">
+              <span className="tnum text-[10px] font-medium tracking-wide text-slate-300 uppercase">
                 1 sq = {measureUnitsPerCell} {measureUnitLabel}
               </span>
               <div
                 data-testid="map-scale-caliper"
                 aria-hidden="true"
-                className="h-[6px] border-x-2 border-t-2 border-gm/80"
+                className="h-[6px] rounded-t-sm border-x-2 border-t-2 border-gm/80"
                 style={{ width: scaleBarCaliperWidth(scene, viewport.scale) }}
               />
             </div>
-            <div
-              data-testid="map-zoom-controls"
-              className="flex items-center gap-0.5"
-            >
-              <button
-                type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
-                aria-label="Zoom out"
-                onClick={handleZoomOut}
-              >
-                <ZoomOut size={11} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[10px]"
-                aria-label="Reset zoom to 100%"
-                onClick={handleZoomReset}
-              >
-                100%
-              </button>
-              <button
-                type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
-                aria-label="Zoom in"
-                onClick={handleZoomIn}
-              >
-                <ZoomIn size={11} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[10px]"
-                aria-label="Fit map to view"
-                onClick={handleFitView}
-              >
-                Fit
-              </button>
-            </div>
           </div>
 
-          {/* Bottom-right navigation minimap. */}
-          <MapMinimap
-            scene={scene}
-            viewport={viewport}
-            stageSize={size}
-            displayToken={displayToken}
-            onNavigate={handleMinimapNavigate}
-          />
+          {/* Bottom-right navigation minimap (above the zoom pill). */}
+          <div
+            className="absolute bottom-[72px] z-20"
+            style={{ right: 20 + rightInsetPx }}
+          >
+            <MapMinimap
+              scene={scene}
+              viewport={viewport}
+              stageSize={size}
+              displayToken={displayToken}
+              onNavigate={handleMinimapNavigate}
+              defaultCollapsed={defaultMinimapCollapsed}
+            />
+          </div>
+
+          {/* Bottom-right zoom pill. */}
+          <div
+            data-testid="map-zoom-controls"
+            className="absolute right-5 bottom-5 z-20 flex h-11 items-center gap-1.5 rounded-full glass-surface px-3"
+          >
+            <button
+              type="button"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-slate-300 transition hover:bg-white/10 hover:text-white"
+              aria-label="Zoom out"
+              onClick={handleZoomOut}
+            >
+              <ZoomOut size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="tnum flex h-8 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+              aria-label="Reset zoom to 100%"
+              onClick={handleZoomReset}
+            >
+              100%
+            </button>
+            <button
+              type="button"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-slate-300 transition hover:bg-white/10 hover:text-white"
+              aria-label="Zoom in"
+              onClick={handleZoomIn}
+            >
+              <ZoomIn size={14} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="flex h-8 items-center justify-center rounded-full px-2.5 text-[11px] font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+              aria-label="Fit map to view"
+              onClick={handleFitView}
+            >
+              Fit
+            </button>
+          </div>
 
           {fogPolyDraft ? (
             <div
               data-testid="map-fog-poly-bar"
-              className="absolute bottom-12 left-2 z-30 flex items-center gap-2 border border-line bg-surface/95 px-2 py-1 shadow-xl"
+              className="absolute bottom-[88px] left-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full glass-surface-strong px-4 py-1.5"
             >
-              <span className="font-mono text-[10px] tracking-[0.14em] text-ink-dim uppercase">
+              <span className="text-[11px] font-medium tracking-wide text-slate-300 uppercase">
                 {fogPolyDraft.mode === 'reveal' ? 'Fog reveal poly' : 'Fog hide poly'}{' '}
                 · {fogPolyDraft.points.length / 2} pts
               </span>
               <button
                 type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[10px]"
+                className="flex h-7 items-center rounded-full bg-white/10 px-3 text-[11px] font-semibold text-white transition hover:bg-white/20"
                 onClick={handleFinishFogPoly}
               >
                 Finish Polygon
               </button>
               <button
                 type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[10px]"
+                className="flex h-7 items-center rounded-full px-3 text-[11px] font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
                 onClick={handleCancelFogPoly}
               >
                 Cancel

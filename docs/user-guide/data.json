@@ -12,7 +12,9 @@
     "tutorial",
     "minimap",
     "token-icons",
-    "breadcrumbs"
+    "breadcrumbs",
+    "floating-glass",
+    "scene-filmstrip"
   ],
   "summary": "Setup, deployment, and gameplay guide for Game Masters and Players running self-hosted tabletop RPG campaigns with rpg-manager.",
   "sections": [
@@ -277,7 +279,21 @@
           ]
         }
       ]
+    },
+    {
+      "heading": "Floating Glass Workspace Layout",
+      "blocks": [
+        {
+          "type": "list",
+          "items": [
+            "**Full-Screen Map Stage**: Your active map now fills the entire screen beneath sleek frosted-glass floating controls.",
+            "**Top Pill Dock**: Click breadcrumbs to climb scene hierarchy, check **Live to Players** vs **GM Staging Only**, click **Push Live**, or open **Cast TV** and settings from one single dock.",
+            "**Left Tool Rail & Flyout**: Pick Select, Pan, Fog, Draw, Measure, Pin, Undo/Redo from the vertical left dock; tool options (Fog shapes/radius, Draw swatches/width, Measure presets) appear neatly beside the rail.",
+            "**Unified Right Drawer & Scene Filmstrip**: Switch between **Party**, **Scenes**, **Turns**, and **Co-GM AI** inside one collapsible right drawer, and jump across maps visually using the bottom scene thumbnail filmstrip."
+          ]
+        }
+      ]
     }
   ],
-  "date": "2026-12-03 (updated 2026-12-04)"
+  "date": "2026-12-03 (updated 2026-12-06)"
 }

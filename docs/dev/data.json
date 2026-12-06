@@ -13,7 +13,9 @@
     "undo-redo",
     "ui-overhaul",
     "minimap",
-    "token-icons"
+    "token-icons",
+    "floating-glass",
+    "option-a"
   ],
   "summary": "Authoritative architecture, schema, WebSocket protocol, Konva rendering, and build reference for contributors maintaining rpg-manager.",
   "sections": [
@@ -473,7 +475,23 @@
           ]
         }
       ]
+    },
+    {
+      "heading": "Option A Floating Glass Canvas Redesign",
+      "blocks": [
+        {
+          "type": "p",
+          "text": "Replaced stacked top bars and dual opaque sidebars with an edge-to-edge Floating Glass Canvas workspace (`Issues #10-#13`), while keeping `shared/`, `server/`, and `TableDisplayPage` (`readOnly={true}`) strictly untouched."
+        },
+        {
+          "type": "list",
+          "items": [
+            "**Design System (`client/src/index.css`)**: Added `.glass-surface`, `.glass-surface-strong`, `.glass-card`, `.glass-pill`, `.glass-chip`, and `.glass-seg` / `.glass-seg-tab` utilities, and refreshed `.tactical-*` primitives to rounded frosted obsidian glass.",
+            "**Shell & Workspace (`LayoutShell.tsx`, `CampaignWorkspace.tsx`)**: Added `variant=\"canvas\"` on `LayoutShell`, full-viewport `MapStage`, single top floating pill dock (`scene-breadcrumb-bar` + `Push Live` + `Cast TV` + utilities), vertical left `MapToolbar` rail + contextual flyout (`map-toolbar-context`), single collapsible 4-tab right floating drawer (`Party | Scenes | Turns | AI`), bottom-left `DiceRollerPopover`, and bottom-center `scene-filmstrip`."
+          ]
+        }
+      ]
     }
   ],
-  "date": "2026-12-03 (updated 2026-12-04)"
+  "date": "2026-12-03 (updated 2026-12-06)"
 }

@@ -1,5 +1,9 @@
 /**
- * Compact dice roller for the tactical utility bar.
+ * Compact dice roller popover (Option A glass).
+ *
+ * `placement='top-right'` renders the compact header pill; `placement=
+ * 'bottom-left'` renders the workspace bottom-left pill whose panel expands
+ * upward so it never clips off-screen.
  *
  * Expressions are intentionally system-agnostic: `NdM[+/-K]` (for example
  * `d20+3`, `2d6+4`, `3D8-2`). Invalid input is rejected without throwing so the
@@ -94,9 +98,14 @@ export function executeRoll(
 
 export interface DiceRollerPopoverProps {
   className?: string;
+  /** Anchoring variant: header pill (top-right) or canvas pill (bottom-left). */
+  placement?: 'top-right' | 'bottom-left';
 }
 
-export function DiceRollerPopover({ className = '' }: DiceRollerPopoverProps) {
+export function DiceRollerPopover({
+  className = '',
+  placement = 'top-right',
+}: DiceRollerPopoverProps) {
   const [open, setOpen] = useState(false);
   const [formula, setFormula] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -143,16 +152,22 @@ export function DiceRollerPopover({ className = '' }: DiceRollerPopoverProps) {
     <div className={`relative inline-block ${className}`}>
       <button
         type="button"
-        className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+        className={
+          placement === 'bottom-left'
+            ? 'flex h-11 items-center gap-2 rounded-full glass-surface px-4 text-[13px] font-semibold text-ink transition-colors hover:bg-white/[0.08]'
+            : 'tactical-btn tactical-btn-ghost min-h-0 rounded-full px-2.5 py-1'
+        }
         title="Dice roller"
         aria-label="Dice roller"
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
       >
-        <Dices size={13} aria-hidden="true" />
-        <span className="hidden lg:inline">Dice</span>
+        <Dices size={placement === 'bottom-left' ? 15 : 13} aria-hidden="true" />
+        <span className={placement === 'bottom-left' ? '' : 'hidden lg:inline'}>
+          Dice
+        </span>
         <span
-          className={`tactical-badge ml-0.5 ${
+          className={`tnum tactical-badge ml-0.5 ${
             last ? 'text-gm' : 'text-ink-faint'
           }`}
           title={last ? `Last roll: ${last.expression} = ${last.total}` : 'No rolls yet'}
@@ -165,9 +180,13 @@ export function DiceRollerPopover({ className = '' }: DiceRollerPopoverProps) {
         <div
           role="dialog"
           aria-label="Dice roller panel"
-          className="tactical-panel absolute right-0 top-full z-[70] mt-1 w-[300px] overflow-hidden shadow-xl"
+          className={
+            placement === 'bottom-left'
+              ? 'absolute bottom-full left-0 z-[70] mb-2.5 w-[312px] overflow-hidden rounded-2xl glass-surface-strong shadow-2xl'
+              : 'absolute right-0 top-full z-[70] mt-1 w-[300px] overflow-hidden rounded-2xl glass-surface-strong shadow-2xl'
+          }
         >
-          <header className="flex items-center justify-between border-b border-line bg-surface px-2.5 py-1.5">
+          <header className="flex items-center justify-between border-b border-white/10 px-2.5 py-1.5">
             <span className="flex items-center gap-1.5">
               <Dices size={13} className="text-gm" aria-hidden="true" />
               <span className="tactical-label text-gm/80">Dice Roller</span>

@@ -1,11 +1,13 @@
 /**
- * Dense 3-pane tactical campaign workspace (spec Sections 2, 4, 5).
+ * Option A floating glass canvas workspace (spec Sections 1 and 4.5).
  *
- * Left sidebar (272px, collapsible): hierarchical `SceneTreePanel` +
- * `TurnTrackerPanel`. Center viewport: grouped `MapToolbar` stacked over the
- * full Konva `MapStage` (staging banner, inline pin-creator popover,
- * selected-token quick bar). Right sidebar (320px, collapsible): `Entities`
- * and `AI Co-GM` tabs over the roster / BYOK assistant.
+ * One edge-to-edge `MapStage` fills the viewport and hosts every floating
+ * glass island: a centered translucent top pill dock (lobby nav, campaign
+ * chip, scene hierarchy breadcrumb, staging `Push Live`, `Cast TV` and the
+ * compact utility cluster), a left vertical tool rail with its contextual
+ * flyout, a single collapsible right inspector drawer with the Party /
+ * Scenes / Turns / AI segmented tabs, a bottom-left dice pill and the
+ * bottom-center visual scene filmstrip with its quick-create trigger.
  *
  * Every reversible map mutation (fog ops, token moves/spawns/deletes,
  * drawings, pins) flows through `useUndoRedo` with client-generated UUIDs so
@@ -23,22 +25,24 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   ChevronRight,
   Copy,
   Eye,
   FileText,
+  HelpCircle,
   Layers,
   Lock,
+  LogOut,
   MapPin,
   MonitorPlay,
-  PanelLeftClose,
-  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Plus,
+  Radio,
   RotateCw,
   Settings,
-  Shield,
   Sparkles,
   Trash2,
   Unlock,
@@ -62,13 +66,13 @@ import type {
   VisibilityMode,
   VisibilityTargetType,
 } from '@rpg-manager/shared';
-import { scenesApi, type CreateSceneInput } from '../api/client';
+import { assetsApi, scenesApi, type CreateSceneInput } from '../api/client';
 import { resolveEntityIconId } from '../assets/tokenIcons';
 import { AiAssistantPanel } from '../components/AiAssistantPanel';
 import { AiSettingsModal } from '../components/AiSettingsModal';
 import { CampaignSettingsModal } from '../components/CampaignSettingsModal';
 import { DiceRollerPopover } from '../components/DiceRollerPopover';
-import { LayoutShell } from '../components/LayoutShell';
+import { LayoutShell, type ConnectionStatus } from '../components/LayoutShell';
 import { TurnTrackerPanel } from '../components/TurnTrackerPanel';
 import { EntityListPanel } from '../components/entities/EntityListPanel';
 import { EntitySheetModal } from '../components/entities/EntitySheetModal';
@@ -113,14 +117,23 @@ interface PinDraft {
   screenY: number;
 }
 
-/** Right-sidebar inspector tabs. */
-type RightTab = 'entities' | 'ai';
+/** Right inspector drawer tabs (segmented control in the glass drawer). */
+type RightTab = 'entities' | 'scenes' | 'turns' | 'ai';
 
 const EMPTY_TRACKER: TurnTrackerState = {
   round: 1,
   visibleToPlayers: true,
   visibleOnDisplay: true,
   entries: [],
+};
+
+/** Compact connection dot metadata for the top pill dock status indicator. */
+const STATUS_META: Record<ConnectionStatus, { label: string; dot: string }> = {
+  connected: { label: 'Connected', dot: 'bg-success' },
+  connecting: { label: 'Connecting', dot: 'bg-warning animate-pulse' },
+  reconnecting: { label: 'Reconnecting', dot: 'bg-warning animate-pulse' },
+  disconnected: { label: 'Offline', dot: 'bg-ink-faint' },
+  error: { label: 'Link error', dot: 'bg-danger' },
 };
 
 const DEFAULT_GRID: SceneDetailDTO['grid'] = {
@@ -324,9 +337,10 @@ export function CampaignWorkspace({
   const [fogBrushRadius, setFogBrushRadius] = useState(40);
   const [selectedTokenId, setSelectedTokenId] = useState<string | null>(null);
   const [fitViewSignal, setFitViewSignal] = useState(0);
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
-  const [rightSidebarOpen, setRightSidebarOpen] = useState(true);
+  const [rightDrawerOpen, setRightDrawerOpen] = useState(true);
   const [rightTab, setRightTab] = useState<RightTab>('entities');
+  /** Bumped by the filmstrip `+` pill to open the drawer's New Scene form. */
+  const [openSceneFormSignal, setOpenSceneFormSignal] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [templateEdit, setTemplateEdit] = useState<EntityTemplateDTO | null>(null);
@@ -385,6 +399,19 @@ export function CampaignWorkspace({
   const sceneAncestors = buildSceneAncestors(scenes, displayScene);
   const sceneIsLive = displayScene != null && displayScene.id === activeSceneId;
 
+  /** Bottom filmstrip roster: every scene visible to the viewer, ordered. */
+  const filmstripScenes = useMemo(() => {
+    const visible = (scene: SceneSummaryDTO): boolean =>
+      isGm ||
+      scene.visibilityMode === 'all_players' ||
+      scene.id === activeSceneId;
+    return scenes
+      .filter(visible)
+      .sort(
+        (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name),
+      );
+  }, [scenes, isGm, activeSceneId]);
+
   const openScene = useCallback(
     (sceneId: string) => {
       if (isGm) {
@@ -402,6 +429,28 @@ export function CampaignWorkspace({
         .catch(() => undefined);
     },
     [isGm, socket, campaignId, activeSceneId],
+  );
+
+  /** Filmstrip `+` pill: open the drawer on Scenes with a fresh form. */
+  const handleQuickCreateScene = useCallback(() => {
+    setRightDrawerOpen(true);
+    setRightTab('scenes');
+    setOpenSceneFormSignal((signal) => signal + 1);
+  }, []);
+
+  /** Drawer scene-tree background upload: asset + scene patch round-trip. */
+  const handleUploadSceneBackground = useCallback(
+    async (sceneId: string, file: File) => {
+      try {
+        const { asset } = await assetsApi.upload(campaignId, file);
+        await scenesApi.update(campaignId, sceneId, {
+          backgroundAssetId: asset.id,
+        });
+      } catch {
+        // Graceful no-op: the live snapshot surfaces the authoritative state.
+      }
+    },
+    [campaignId],
   );
 
   /* -- tool switching ------------------------------------------------------- */
@@ -877,11 +926,9 @@ export function CampaignWorkspace({
     ]);
   }, []);
 
-  /* -- header ------------------------------------------------------------------ */
+  /* -- top pill dock ---------------------------------------------------------- */
 
-  const breadcrumb = staging
-    ? [`${displayScene?.name ?? 'Scene'} · STAGING`]
-    : [displayScene?.name ?? 'No scene'];
+  const statusMeta = STATUS_META[status];
 
   const handleLogout = useCallback(() => {
     void auth.logout().then(() => onBackToLobby());
@@ -915,23 +962,200 @@ export function CampaignWorkspace({
   }, [inviteCode]);
 
   return (
-    <LayoutShell
-      campaignTitle={campaign?.name ?? 'Loading campaign…'}
-      breadcrumb={breadcrumb}
-      connectionStatus={status}
-      user={user}
-      onOpenLobby={onBackToLobby}
-      onLogout={handleLogout}
-      onOpenTutorial={() => setTutorialOpen(true)}
-      actions={
-        <>
-          <DiceRollerPopover />
+    <LayoutShell variant="canvas">
+      {/* -- Edge-to-edge floating glass canvas ------------------------------- */}
+      <div
+        ref={stagePaneRef}
+        className="relative h-screen w-screen overflow-hidden bg-[#07090d]"
+      >
+        <MapStage
+          scene={displayScene}
+          isGm={isGm}
+          currentUserId={user?.id ?? null}
+          tool={tool}
+          drawColor={drawColor}
+          strokeWidth={strokeWidth}
+          fogBrushRadius={fogBrushRadius}
+          selectedTokenId={selectedTokenId}
+          fitViewSignal={fitViewSignal}
+          measureUnitLabel={measureUnitLabel}
+          measureUnitsPerCell={measureUnitsPerCell}
+          finishFogPolySignal={finishFogPolySignal}
+          cancelFogPolySignal={cancelFogPolySignal}
+          onFogPolyStateChange={setActiveFogPoly}
+          onViewportChange={(view) => {
+            viewportRef.current = view;
+          }}
+          onSelectToken={(token) => setSelectedTokenId(token?.id ?? null)}
+          onMoveToken={handleMoveToken}
+          onDropEntity={isGm ? handleDropEntity : undefined}
+          onDoubleClickToken={openTokenSheet}
+          onAddDrawing={handleAddDrawing}
+          onDeleteDrawing={handleDeleteDrawing}
+          onPlacePin={openPinDraft}
+          onFogOperation={handleFogOperation}
+          onOpenPinScene={(pin) => {
+            if (pin.targetSceneId) openScene(pin.targetSceneId);
+          }}
+          onOpenPinEntity={openEntityForPin}
+          onEditPin={(pin) =>
+            isGm &&
+            setVisibility({
+              targetType: 'map_pin',
+              targetId: pin.id,
+              targetLabel: pin.label,
+            })
+          }
+          rightInsetPx={rightDrawerOpen ? 324 : 0}
+          defaultMinimapCollapsed
+        />
+
+        {lastError ? (
+          <div
+            role="alert"
+            className="glass-surface absolute top-[78px] left-1/2 z-40 -translate-x-1/2 rounded-full border-danger/40 px-3.5 py-1.5 font-mono text-[10px] text-danger whitespace-nowrap"
+          >
+            {lastError}
+          </div>
+        ) : null}
+
+        {/* -- Top Floating Pill Dock ------------------------------------------ */}
+        <div className="glass-surface absolute top-[18px] left-1/2 z-30 flex h-12 max-w-[calc(100vw-32px)] -translate-x-1/2 items-center gap-2 rounded-full px-2.5 whitespace-nowrap">
+          {/* Back to the campaign lobby. */}
+          <button
+            type="button"
+            aria-label="Campaign lobby"
+            title="Back to campaign lobby"
+            onClick={onBackToLobby}
+            className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
+          >
+            <ArrowLeft size={13} aria-hidden="true" />
+            <span className="hidden sm:inline">Campaigns</span>
+          </button>
+
+          {/* Campaign name chip. */}
+          {campaign ? (
+            <span
+              className="glass-chip flex h-9 max-w-[150px] shrink-0 items-center truncate px-2.5 text-[11px] font-semibold text-ink"
+              title={campaign.name}
+            >
+              {campaign.name}
+            </span>
+          ) : (
+            <span className="shrink-0 px-1 text-[11px] text-ink-faint">
+              Loading campaign…
+            </span>
+          )}
+
+          {/* -- Scene hierarchy breadcrumb bar -------------------------------- */}
+          <nav
+            data-testid="scene-breadcrumb-bar"
+            aria-label="Scene hierarchy"
+            className="flex min-w-0 items-center gap-1.5"
+          >
+            {displayScene ? (
+              <>
+                {sceneAncestors.map((ancestor) => (
+                  <span
+                    key={ancestor.id}
+                    className="flex min-w-0 items-center gap-1.5"
+                  >
+                    <button
+                      type="button"
+                      className="max-w-[150px] truncate rounded-full px-1.5 py-0.5 text-[11px] text-ink-dim transition-colors hover:bg-white/[0.07] hover:text-ink"
+                      title={`Open scene ${ancestor.name}`}
+                      onClick={() => openScene(ancestor.id)}
+                    >
+                      {ancestor.name} ({ancestor.mapType})
+                    </button>
+                    <ChevronRight
+                      size={11}
+                      className="shrink-0 text-ink-faint"
+                      aria-hidden="true"
+                    />
+                  </span>
+                ))}
+                <span
+                  aria-current="page"
+                  className="max-w-[170px] truncate text-[11px] font-semibold text-ink"
+                >
+                  {displayScene.name} ({displayScene.mapType})
+                </span>
+                {sceneIsLive ? (
+                  <span className="shrink-0 text-[10px] font-bold tracking-[0.14em] text-success uppercase">
+                    LIVE FOR PLAYERS
+                  </span>
+                ) : isGm ? (
+                  <span className="shrink-0 text-[10px] font-bold tracking-[0.14em] text-gm uppercase">
+                    GM STAGING ONLY
+                  </span>
+                ) : null}
+                <span className="tnum shrink-0 text-[10px] text-ink-dim">
+                  {displayScene.width}×{displayScene.height}
+                </span>
+                <span className="glass-chip shrink-0 px-1.5 py-0.5 text-[9px] tracking-[0.08em] text-ink-dim uppercase">
+                  {gridBadgeFor(displayScene.grid)}
+                </span>
+              </>
+            ) : (
+              <span className="px-1 text-[11px] text-ink-faint">
+                No scene loaded
+              </span>
+            )}
+          </nav>
+
+          {/* Staging scene: push it live for players + table display. */}
+          {staging && displayScene ? (
+            <button
+              type="button"
+              aria-label="Push Scene Live"
+              title="Push Scene Live"
+              className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-gm/50 bg-gm-soft px-3 text-[11px] font-semibold text-gm transition-colors hover:bg-gm/20"
+              onClick={() => socket.activateScene(displayScene.id, true, true)}
+            >
+              <Radio size={12} aria-hidden="true" />
+              Push Live
+            </button>
+          ) : null}
+
+          {/* Cast the table display in a new tab. */}
+          {isGm && campaign ? (
+            <button
+              type="button"
+              aria-label="Open table display"
+              title="Open table display in a new tab"
+              disabled={!displayToken}
+              className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink disabled:cursor-not-allowed disabled:opacity-35"
+              onClick={() => {
+                if (displayUrl) {
+                  window.open(displayUrl, '_blank', 'noopener,noreferrer');
+                }
+              }}
+            >
+              <MonitorPlay size={13} aria-hidden="true" />
+              <span className="hidden lg:inline">Cast TV</span>
+            </button>
+          ) : null}
+
+          {/* -- Compact right utility cluster -------------------------------- */}
+          <span className="h-4 w-px shrink-0 bg-white/10" aria-hidden="true" />
+          <span
+            role="status"
+            aria-label={`Connection status: ${statusMeta.label}`}
+            title={`Connection: ${statusMeta.label}`}
+            className="flex h-9 shrink-0 items-center px-0.5"
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${statusMeta.dot}`}
+              aria-hidden="true"
+            />
+          </span>
           {isGm && inviteCode ? (
             <button
               type="button"
-              className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
-              title="Copy invite code"
               aria-label="Copy invite code"
+              title="Copy invite code"
+              className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
               onClick={() => void copyInviteCode()}
             >
               {inviteCopied ? (
@@ -944,28 +1168,11 @@ export function CampaignWorkspace({
               </span>
             </button>
           ) : null}
-          {isGm && campaign ? (
-            <button
-              type="button"
-              className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
-              title="Open table display in a new tab"
-              aria-label="Open table display"
-              disabled={!displayToken}
-              onClick={() => {
-                if (displayUrl) {
-                  window.open(displayUrl, '_blank', 'noopener,noreferrer');
-                }
-              }}
-            >
-              <MonitorPlay size={13} aria-hidden="true" />
-              <span className="hidden md:inline">Display</span>
-            </button>
-          ) : null}
           <button
             type="button"
-            className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
-            title="AI provider settings (BYOK)"
             aria-label="AI settings"
+            title="AI provider settings (BYOK)"
+            className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
             onClick={() => setAiSettingsOpen(true)}
           >
             <Sparkles size={13} aria-hidden="true" />
@@ -974,8 +1181,9 @@ export function CampaignWorkspace({
           {campaign ? (
             <button
               type="button"
-              className="tactical-btn min-h-0 px-2 py-1"
+              aria-label="Campaign settings"
               title="Campaign settings, invite code & table display"
+              className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
               onClick={() => setSettingsOpen(true)}
             >
               <Settings size={13} aria-hidden="true" />
@@ -985,116 +1193,41 @@ export function CampaignWorkspace({
           {isGm ? (
             <button
               type="button"
-              className="tactical-btn min-h-0 px-2 py-1"
+              aria-label="Manage entity templates"
               title="Manage entity templates"
+              className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
               onClick={() => openTemplates(null)}
             >
               <Layers size={13} aria-hidden="true" />
               <span className="hidden md:inline">Templates</span>
             </button>
           ) : null}
-          {isGm ? (
-            <button
-              type="button"
-              className="tactical-btn min-h-0 px-2 py-1"
-              title="Back to campaign lobby"
-              onClick={onBackToLobby}
-            >
-              <Shield size={13} aria-hidden="true" />
-              <span className="hidden md:inline">Lobby</span>
-            </button>
-          ) : null}
-        </>
-      }
-    >
-      <div className="flex h-[calc(100vh-44px)] min-h-0 text-ink">
-        {/* -- Left sidebar: scenes + initiative --------------------------- */}
-        {leftSidebarOpen ? (
-          <aside
-            className="flex min-h-0 shrink-0 flex-col gap-2 border-r border-line bg-canvas p-2"
-            style={{ width: 272 }}
+          <button
+            type="button"
+            aria-label="Tutorial"
+            title="Open Tutorial (?)"
+            className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
+            onClick={() => setTutorialOpen(true)}
           >
-            <div className="flex items-center justify-between gap-1">
-              <span className="tactical-label">Scenes // Initiative</span>
-              <button
-                type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-                title="Collapse left sidebar"
-                aria-label="Collapse left sidebar"
-                onClick={() => setLeftSidebarOpen(false)}
-              >
-                <PanelLeftClose size={13} aria-hidden="true" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-[3]">
-              <SceneTreePanel
-                campaignId={campaignId}
-                scenes={scenes}
-                activeSceneId={activeSceneId}
-                selectedSceneId={displayScene?.id ?? null}
-                isGm={isGm}
-                onSelectScene={(scene) => openScene(scene.id)}
-                onActivateScene={(sceneId) => socket.activateScene(sceneId, true, true)}
-                onDeleteScene={(sceneId) => {
-                  void scenesApi.delete(campaignId, sceneId).catch(() => undefined);
-                }}
-                onOpenVisibility={(scene) =>
-                  setVisibility({
-                    targetType: 'scene',
-                    targetId: scene.id,
-                    targetLabel: scene.name,
-                  })
-                }
-                onCreateScene={(input: CreateSceneInput) =>
-                  scenesApi.create(campaignId, {
-                    grid: DEFAULT_GRID,
-                    ...input,
-                  })
-                }
-              />
-            </div>
-            <div className="min-h-0 flex-[2]">
-              <TurnTrackerPanel
-                tracker={tracker}
-                entities={entities}
-                isGm={isGm}
-                onChange={(next) => {
-                  if (isGm) socket.updateTurnTracker(next);
-                }}
-              />
-            </div>
-          </aside>
-        ) : (
-          <div className="flex min-h-0 w-9 shrink-0 flex-col items-center gap-2 border-r border-line bg-canvas py-2">
-            <button
-              type="button"
-              className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-              title="Expand left sidebar"
-              aria-label="Expand left sidebar"
-              onClick={() => setLeftSidebarOpen(true)}
-            >
-              <PanelLeftOpen size={13} aria-hidden="true" />
-            </button>
-            <span
-              className="font-mono text-[9px] tracking-[0.16em] text-ink-faint uppercase"
-              style={{ writingMode: 'vertical-rl' }}
-            >
-              Scenes
-            </span>
-          </div>
-        )}
+            <HelpCircle size={13} aria-hidden="true" />
+            <span className="hidden md:inline">Tutorial</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Sign out"
+            title="Sign out"
+            className="glass-pill flex h-9 shrink-0 items-center gap-1.5 px-3 text-[11px] font-medium text-ink-dim transition-colors hover:text-ink"
+            onClick={handleLogout}
+          >
+            <LogOut size={13} aria-hidden="true" />
+            <span className="hidden md:inline">Sign out</span>
+          </button>
+        </div>
 
-        {/* -- Center viewport: toolbar + Konva stage ---------------------- */}
-        <section className="flex min-w-0 flex-1 flex-col gap-2 p-2">
-          {lastError ? (
-            <div
-              role="alert"
-              className="border border-danger/40 bg-danger-soft px-2.5 py-1 font-mono text-[10px] text-danger"
-            >
-              {lastError}
-            </div>
-          ) : null}
+        {/* -- Left vertical tool rail + contextual flyout --------------------- */}
+        <div className="pointer-events-none absolute left-5 top-1/2 z-30 -translate-y-1/2">
           <MapToolbar
+            hideStagingBanner
             isGm={isGm}
             canDraw={campaign?.settings.allowPlayerDrawing === true}
             tool={tool}
@@ -1129,431 +1262,350 @@ export function CampaignWorkspace({
               setMeasureUnitLabel(unitLabel);
             }}
           />
+        </div>
 
-          {/* -- Scene hierarchy breadcrumb bar ------------------------------ */}
-          {displayScene ? (
-            <nav
-              data-testid="scene-breadcrumb-bar"
-              aria-label="Scene hierarchy"
-              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border border-line bg-surface px-2 py-1"
-            >
-              <ol className="flex min-w-0 flex-wrap items-center gap-1">
-                {sceneAncestors.map((ancestor) => (
-                  <li key={ancestor.id} className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-[11px]"
-                      title={`Open scene ${ancestor.name}`}
-                      onClick={() => openScene(ancestor.id)}
-                    >
-                      {ancestor.name} ({ancestor.mapType})
-                    </button>
-                    <ChevronRight
-                      size={11}
-                      className="text-ink-faint"
-                      aria-hidden="true"
-                    />
-                  </li>
-                ))}
-                <li className="flex min-w-0 items-center">
-                  <span
-                    aria-current="page"
-                    className="truncate text-[11px] font-semibold text-ink"
-                  >
-                    {displayScene.name} ({displayScene.mapType})
-                  </span>
-                </li>
-              </ol>
-              <span className="flex flex-wrap items-center gap-2">
-                {sceneIsLive ? (
-                  <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-success uppercase">
-                    LIVE FOR PLAYERS
-                  </span>
-                ) : isGm ? (
-                  <span className="font-mono text-[10px] font-bold tracking-[0.14em] text-gm uppercase">
-                    GM STAGING ONLY
-                  </span>
-                ) : null}
-                <span className="tnum font-mono text-[10px] text-ink-dim">
-                  {displayScene.width}×{displayScene.height}
-                </span>
-                <span className="border border-line px-1 font-mono text-[9px] tracking-[0.08em] text-ink-dim uppercase">
-                  {gridBadgeFor(displayScene.grid)}
-                </span>
-              </span>
-            </nav>
-          ) : null}
-
+        {/* -- Floating selected-token quick bar (GM) --------------------------- */}
+        {isGm && selectedToken && displayScene ? (
           <div
-            ref={stagePaneRef}
-            className="relative min-h-0 flex-1 overflow-hidden border border-line bg-canvas"
+            data-testid="token-quick-bar"
+            className="glass-surface-strong absolute top-[78px] left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1.5 shadow-2xl"
           >
-            <MapStage
-              scene={displayScene}
-              isGm={isGm}
-              currentUserId={user?.id ?? null}
-              tool={tool}
-              drawColor={drawColor}
-              strokeWidth={strokeWidth}
-              fogBrushRadius={fogBrushRadius}
-              selectedTokenId={selectedTokenId}
-              fitViewSignal={fitViewSignal}
-              measureUnitLabel={measureUnitLabel}
-              measureUnitsPerCell={measureUnitsPerCell}
-              finishFogPolySignal={finishFogPolySignal}
-              cancelFogPolySignal={cancelFogPolySignal}
-              onFogPolyStateChange={setActiveFogPoly}
-              onViewportChange={(view) => {
-                viewportRef.current = view;
-              }}
-              onSelectToken={(token) => setSelectedTokenId(token?.id ?? null)}
-              onMoveToken={handleMoveToken}
-              onDropEntity={isGm ? handleDropEntity : undefined}
-              onDoubleClickToken={openTokenSheet}
-              onAddDrawing={handleAddDrawing}
-              onDeleteDrawing={handleDeleteDrawing}
-              onPlacePin={openPinDraft}
-              onFogOperation={handleFogOperation}
-              onOpenPinScene={(pin) => {
-                if (pin.targetSceneId) openScene(pin.targetSceneId);
-              }}
-              onOpenPinEntity={openEntityForPin}
-              onEditPin={(pin) =>
-                isGm &&
-                setVisibility({
-                  targetType: 'map_pin',
-                  targetId: pin.id,
-                  targetLabel: pin.label,
+            <MapPin size={11} className="text-gm" aria-hidden="true" />
+            <span className="max-w-[160px] truncate text-[11px] font-medium text-ink">
+              {selectedToken.name}
+            </span>
+            <span
+              className="flex items-center gap-0.5 border-l border-white/10 pl-1"
+              aria-label="Token scale"
+            >
+              {TOKEN_SCALES.map((scale) => (
+                <button
+                  key={scale}
+                  type="button"
+                  className={`tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 text-[10px] ${
+                    selectedToken.sizeCells === scale ? 'text-gm' : ''
+                  }`}
+                  title={`Scale ${scale}x`}
+                  aria-label={`Scale ${scale}x`}
+                  aria-pressed={selectedToken.sizeCells === scale}
+                  onClick={() => patchToken(selectedToken, { sizeCells: scale })}
+                >
+                  {scale}×
+                </button>
+              ))}
+            </span>
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+              title="Rotate +45°"
+              aria-label="Rotate 45 degrees"
+              onClick={() =>
+                patchToken(selectedToken, {
+                  rotation: (selectedToken.rotation + 45) % 360,
                 })
               }
-            />
-
-            {/* Selected-token quick actions (GM). */}
-            {isGm && selectedToken && displayScene ? (
-              <div
-                data-testid="token-quick-bar"
-                className="absolute top-2 left-2 z-30 flex flex-wrap items-center gap-1 border border-line bg-surface/95 px-2 py-1 shadow-xl"
+            >
+              <RotateCw size={11} aria-hidden="true" />
+              +45°
+            </button>
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+              title="Token visibility rules"
+              onClick={() =>
+                setVisibility({
+                  targetType: 'token',
+                  targetId: selectedToken.id,
+                  targetLabel: selectedToken.name,
+                })
+              }
+            >
+              <Eye size={11} aria-hidden="true" />
+              Visibility
+            </button>
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+              title={selectedToken.locked ? 'Unlock token' : 'Lock token'}
+              aria-label="Toggle token lock"
+              onClick={() => toggleTokenLock(selectedToken)}
+            >
+              {selectedToken.locked ? (
+                <Unlock size={11} aria-hidden="true" />
+              ) : (
+                <Lock size={11} aria-hidden="true" />
+              )}
+            </button>
+            {selectedToken.entityId ? (
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
+                title="Open entity sheet"
+                aria-label="Open entity sheet"
+                onClick={() => openTokenSheet(selectedToken)}
               >
-                <MapPin size={11} className="text-gm" aria-hidden="true" />
-                <span className="max-w-[160px] truncate text-[11px] font-medium text-ink">
-                  {selectedToken.name}
-                </span>
-                <span
-                  className="flex items-center gap-0.5 border-l border-line pl-1"
-                  aria-label="Token scale"
-                >
-                  {TOKEN_SCALES.map((scale) => (
-                    <button
-                      key={scale}
-                      type="button"
-                      className={`tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 text-[10px] ${
-                        selectedToken.sizeCells === scale ? 'text-gm' : ''
-                      }`}
-                      title={`Scale ${scale}x`}
-                      aria-label={`Scale ${scale}x`}
-                      aria-pressed={selectedToken.sizeCells === scale}
-                      onClick={() => patchToken(selectedToken, { sizeCells: scale })}
-                    >
-                      {scale}×
-                    </button>
-                  ))}
-                </span>
-                <button
-                  type="button"
-                  className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
-                  title="Rotate +45°"
-                  aria-label="Rotate 45 degrees"
-                  onClick={() =>
-                    patchToken(selectedToken, {
-                      rotation: (selectedToken.rotation + 45) % 360,
-                    })
-                  }
-                >
-                  <RotateCw size={11} aria-hidden="true" />
-                  +45°
-                </button>
-                <button
-                  type="button"
-                  className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
-                  title="Token visibility rules"
-                  onClick={() =>
-                    setVisibility({
-                      targetType: 'token',
-                      targetId: selectedToken.id,
-                      targetLabel: selectedToken.name,
-                    })
-                  }
-                >
-                  <Eye size={11} aria-hidden="true" />
-                  Visibility
-                </button>
-                <button
-                  type="button"
-                  className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
-                  title={selectedToken.locked ? 'Unlock token' : 'Lock token'}
-                  aria-label="Toggle token lock"
-                  onClick={() => toggleTokenLock(selectedToken)}
-                >
-                  {selectedToken.locked ? (
-                    <Unlock size={11} aria-hidden="true" />
-                  ) : (
-                    <Lock size={11} aria-hidden="true" />
-                  )}
-                </button>
-                {selectedToken.entityId ? (
-                  <button
-                    type="button"
-                    className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5"
-                    title="Open entity sheet"
-                    aria-label="Open entity sheet"
-                    onClick={() => openTokenSheet(selectedToken)}
-                  >
-                    <FileText size={11} aria-hidden="true" />
-                    Sheet
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-danger"
-                  title="Remove token"
-                  aria-label="Delete token"
-                  onClick={() => deleteToken(selectedToken)}
-                >
-                  <Trash2 size={11} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-                  title="Deselect token"
-                  aria-label="Deselect token"
-                  onClick={() => setSelectedTokenId(null)}
-                >
-                  <X size={11} aria-hidden="true" />
-                </button>
-              </div>
+                <FileText size={11} aria-hidden="true" />
+                Sheet
+              </button>
             ) : null}
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-0.5 text-danger"
+              title="Remove token"
+              aria-label="Delete token"
+              onClick={() => deleteToken(selectedToken)}
+            >
+              <Trash2 size={11} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+              title="Deselect token"
+              aria-label="Deselect token"
+              onClick={() => setSelectedTokenId(null)}
+            >
+              <X size={11} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
 
-            {/* Compact inline pin-creator popover (GM, Pin tool). */}
-            {isGm && pinDraft && displayScene ? (
-              <div
-                className="absolute z-40 w-64 border border-line bg-panel p-2.5 shadow-2xl"
-                style={{
-                  left: Math.max(
-                    8,
-                    Math.min(
-                      pinDraft.screenX,
-                      (stagePaneRef.current?.clientWidth ?? 640) - 268,
-                    ),
-                  ),
-                  top: Math.max(
-                    8,
-                    Math.min(
-                      pinDraft.screenY,
-                      (stagePaneRef.current?.clientHeight ?? 480) - 260,
-                    ),
-                  ),
+        {/* -- Floating pin draft dialog (GM, Pin tool) ------------------------- */}
+        {isGm && pinDraft && displayScene ? (
+          <div
+            className="glass-surface-strong absolute z-40 w-64 rounded-2xl p-2.5 shadow-2xl"
+            style={{
+              left: Math.max(
+                8,
+                Math.min(
+                  pinDraft.screenX,
+                  (stagePaneRef.current?.clientWidth ?? 640) - 268,
+                ),
+              ),
+              top: Math.max(
+                8,
+                Math.min(
+                  pinDraft.screenY,
+                  (stagePaneRef.current?.clientHeight ?? 480) - 260,
+                ),
+              ),
+            }}
+            role="dialog"
+            aria-label="Create map pin"
+          >
+            <div className="mb-2 flex items-center justify-between border-b border-white/10 pb-1.5">
+              <span className="tactical-label">New Pin</span>
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                aria-label="Cancel pin creation"
+                onClick={() => {
+                  setPinDraft(null);
+                  setTool('select');
                 }}
-                role="dialog"
-                aria-label="Create map pin"
               >
-                <div className="mb-2 flex items-center justify-between border-b border-line pb-1.5">
-                  <span className="tactical-label">New Pin</span>
-                  <button
-                    type="button"
-                    className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-                    aria-label="Cancel pin creation"
-                    onClick={() => {
+                <X size={11} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="grid gap-2">
+              <label className="block text-[10px] text-ink-dim">
+                Label
+                <input
+                  aria-label="Pin label"
+                  autoFocus
+                  className="tactical-input mt-1 min-h-0 rounded-xl py-1 text-[12px]"
+                  value={pinForm.label}
+                  maxLength={120}
+                  placeholder="Crypt Entrance"
+                  onChange={(event) =>
+                    setPinForm((form) => ({ ...form, label: event.target.value }))
+                  }
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') commitPin();
+                    if (event.key === 'Escape') {
                       setPinDraft(null);
                       setTool('select');
-                    }}
-                  >
-                    <X size={11} aria-hidden="true" />
-                  </button>
-                </div>
-                <div className="grid gap-2">
-                  <label className="block text-[10px] text-ink-dim">
-                    Label
-                    <input
-                      aria-label="Pin label"
-                      autoFocus
-                      className="tactical-input mt-1 min-h-0 py-1 text-[12px]"
-                      value={pinForm.label}
-                      maxLength={120}
-                      placeholder="Crypt Entrance"
-                      onChange={(event) =>
-                        setPinForm((form) => ({ ...form, label: event.target.value }))
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') commitPin();
-                        if (event.key === 'Escape') {
-                          setPinDraft(null);
-                          setTool('select');
-                        }
-                      }}
-                    />
-                  </label>
-                  <label className="block text-[10px] text-ink-dim">
-                    Links to
-                    <select
-                      aria-label="Pin link type"
-                      className="tactical-input mt-1 min-h-0 py-1 text-[12px]"
-                      value={pinForm.linkType}
-                      onChange={(event) =>
-                        setPinForm((form) => ({
-                          ...form,
-                          linkType: event.target.value as PinLinkType,
-                        }))
-                      }
-                    >
-                      <option value="none">Nothing (note only)</option>
-                      <option value="scene">Scene</option>
-                      <option value="entity">Entity</option>
-                    </select>
-                  </label>
-                  {pinForm.linkType === 'scene' ? (
-                    <select
-                      aria-label="Target scene"
-                      className="tactical-input min-h-0 py-1 text-[12px]"
-                      value={pinForm.targetSceneId}
-                      onChange={(event) =>
-                        setPinForm((form) => ({
-                          ...form,
-                          targetSceneId: event.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">— pick a scene —</option>
-                      {scenes
-                        .filter((scene) => scene.id !== displayScene.id)
-                        .map((scene) => (
-                          <option key={scene.id} value={scene.id}>
-                            {scene.name}
-                          </option>
-                        ))}
-                    </select>
-                  ) : null}
-                  {pinForm.linkType === 'entity' ? (
-                    <select
-                      aria-label="Target entity"
-                      className="tactical-input min-h-0 py-1 text-[12px]"
-                      value={pinForm.targetEntityId}
-                      onChange={(event) =>
-                        setPinForm((form) => ({
-                          ...form,
-                          targetEntityId: event.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">— pick an entity —</option>
-                      {entities.map((entity) => (
-                        <option key={entity.id} value={entity.id}>
-                          {entity.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                  <div className="flex items-center justify-between gap-2">
-                    <select
-                      aria-label="Pin visibility mode"
-                      className="tactical-input min-h-0 flex-1 py-1 text-[12px]"
-                      value={pinForm.visibilityMode}
-                      onChange={(event) =>
-                        setPinForm((form) => ({
-                          ...form,
-                          visibilityMode: event.target.value as VisibilityMode,
-                        }))
-                      }
-                    >
-                      <option value="gm_only">GM only</option>
-                      <option value="all_players">All players</option>
-                      <option value="custom">Custom rules</option>
-                    </select>
-                    <label className="flex items-center gap-1 text-[10px] text-ink-dim">
-                      <input
-                        type="checkbox"
-                        aria-label="Pin visible on table display"
-                        className="h-3.5 w-3.5 accent-amber-500"
-                        checked={pinForm.visibleOnDisplay}
-                        onChange={(event) =>
-                          setPinForm((form) => ({
-                            ...form,
-                            visibleOnDisplay: event.target.checked,
-                          }))
-                        }
-                      />
-                      TV
-                    </label>
-                  </div>
-                  <button
-                    type="button"
-                    className="tactical-btn tactical-btn-gm justify-center"
-                    disabled={!pinForm.label.trim()}
-                    onClick={commitPin}
-                  >
-                    <MapPin size={12} aria-hidden="true" />
-                    Place Pin
-                  </button>
-                </div>
+                    }
+                  }}
+                />
+              </label>
+              <label className="block text-[10px] text-ink-dim">
+                Links to
+                <select
+                  aria-label="Pin link type"
+                  className="tactical-input mt-1 min-h-0 rounded-xl py-1 text-[12px]"
+                  value={pinForm.linkType}
+                  onChange={(event) =>
+                    setPinForm((form) => ({
+                      ...form,
+                      linkType: event.target.value as PinLinkType,
+                    }))
+                  }
+                >
+                  <option value="none">Nothing (note only)</option>
+                  <option value="scene">Scene</option>
+                  <option value="entity">Entity</option>
+                </select>
+              </label>
+              {pinForm.linkType === 'scene' ? (
+                <select
+                  aria-label="Target scene"
+                  className="tactical-input min-h-0 rounded-xl py-1 text-[12px]"
+                  value={pinForm.targetSceneId}
+                  onChange={(event) =>
+                    setPinForm((form) => ({
+                      ...form,
+                      targetSceneId: event.target.value,
+                    }))
+                  }
+                >
+                  <option value="">— pick a scene —</option>
+                  {scenes
+                    .filter((scene) => scene.id !== displayScene.id)
+                    .map((scene) => (
+                      <option key={scene.id} value={scene.id}>
+                        {scene.name}
+                      </option>
+                    ))}
+                </select>
+              ) : null}
+              {pinForm.linkType === 'entity' ? (
+                <select
+                  aria-label="Target entity"
+                  className="tactical-input min-h-0 rounded-xl py-1 text-[12px]"
+                  value={pinForm.targetEntityId}
+                  onChange={(event) =>
+                    setPinForm((form) => ({
+                      ...form,
+                      targetEntityId: event.target.value,
+                    }))
+                  }
+                >
+                  <option value="">— pick an entity —</option>
+                  {entities.map((entity) => (
+                    <option key={entity.id} value={entity.id}>
+                      {entity.name}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  aria-label="Pin visibility mode"
+                  className="tactical-input min-h-0 flex-1 rounded-xl py-1 text-[12px]"
+                  value={pinForm.visibilityMode}
+                  onChange={(event) =>
+                    setPinForm((form) => ({
+                      ...form,
+                      visibilityMode: event.target.value as VisibilityMode,
+                    }))
+                  }
+                >
+                  <option value="gm_only">GM only</option>
+                  <option value="all_players">All players</option>
+                  <option value="custom">Custom rules</option>
+                </select>
+                <label className="flex items-center gap-1 text-[10px] text-ink-dim">
+                  <input
+                    type="checkbox"
+                    aria-label="Pin visible on table display"
+                    className="h-3.5 w-3.5 accent-amber-500"
+                    checked={pinForm.visibleOnDisplay}
+                    onChange={(event) =>
+                      setPinForm((form) => ({
+                        ...form,
+                        visibleOnDisplay: event.target.checked,
+                      }))
+                    }
+                  />
+                  TV
+                </label>
               </div>
-            ) : null}
+              <button
+                type="button"
+                className="tactical-btn tactical-btn-gm justify-center"
+                disabled={!pinForm.label.trim()}
+                onClick={commitPin}
+              >
+                <MapPin size={12} aria-hidden="true" />
+                Place Pin
+              </button>
+            </div>
           </div>
-        </section>
+        ) : null}
 
-        {/* -- Right sidebar: entity roster / AI Co-GM ---------------------- */}
-        {rightSidebarOpen ? (
+        {/* -- Single collapsible right floating glass drawer ------------------- */}
+        {rightDrawerOpen ? (
           <aside
-            className="flex min-h-0 shrink-0 flex-col gap-2 border-l border-line bg-canvas p-2"
-            style={{ width: 320 }}
+            data-testid="inspector-drawer"
+            className="glass-surface absolute top-[84px] right-5 bottom-[84px] z-30 flex w-[304px] flex-col gap-3 rounded-[20px] p-3.5"
           >
-            <div className="flex items-center justify-between gap-1">
+            <div className="flex items-center justify-between gap-2">
               <div
                 role="tablist"
                 aria-label="Inspector panels"
-                className="flex border border-line bg-surface"
+                className="glass-seg"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={rightTab === 'entities'}
-                  title="Entity roster"
-                  className={`px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.1em] uppercase ${
-                    rightTab === 'entities'
-                      ? 'bg-player-soft text-player'
-                      : 'text-ink-dim hover:text-ink'
+                  title="Party roster"
+                  className={`glass-seg-tab px-2.5 text-[11px] ${
+                    rightTab === 'entities' ? 'text-player' : ''
                   }`}
                   onClick={() => setRightTab('entities')}
                 >
-                  <Layers size={10} className="mr-1 inline" aria-hidden="true" />
-                  Entities
+                  Party
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'scenes'}
+                  title="Scene hierarchy"
+                  className={`glass-seg-tab px-2.5 text-[11px] ${
+                    rightTab === 'scenes' ? 'text-player' : ''
+                  }`}
+                  onClick={() => setRightTab('scenes')}
+                >
+                  Scenes
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'turns'}
+                  title="Turn tracker"
+                  className={`glass-seg-tab px-2.5 text-[11px] ${
+                    rightTab === 'turns' ? 'text-player' : ''
+                  }`}
+                  onClick={() => setRightTab('turns')}
+                >
+                  Turns
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={rightTab === 'ai'}
                   title="AI Co-GM assistant"
-                  className={`px-2 py-1 font-mono text-[10px] font-semibold tracking-[0.1em] uppercase ${
-                    rightTab === 'ai'
-                      ? 'bg-gm-soft text-gm'
-                      : 'text-ink-dim hover:text-ink'
+                  className={`glass-seg-tab px-2.5 text-[11px] ${
+                    rightTab === 'ai' ? 'text-gm' : ''
                   }`}
                   onClick={() => setRightTab('ai')}
                 >
-                  <Sparkles size={10} className="mr-1 inline" aria-hidden="true" />
-                  AI Co-GM
+                  AI
                 </button>
               </div>
               <button
                 type="button"
-                className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-                title="Collapse right sidebar"
-                aria-label="Collapse right sidebar"
-                onClick={() => setRightSidebarOpen(false)}
+                aria-label="Collapse inspector drawer"
+                title="Collapse inspector drawer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/10 text-ink-dim transition-colors hover:bg-white/[0.07] hover:text-ink"
+                onClick={() => setRightDrawerOpen(false)}
               >
-                <PanelRightClose size={13} aria-hidden="true" />
+                <PanelRightClose size={14} aria-hidden="true" />
               </button>
             </div>
 
-            <div className="min-h-0 flex-1">
+            <div className="min-h-0 flex-1 overflow-hidden">
               {rightTab === 'entities' ? (
                 <EntityListPanel
                   entities={entities}
@@ -1572,7 +1624,47 @@ export function CampaignWorkspace({
                     })
                   }
                 />
-              ) : (
+              ) : null}
+              {rightTab === 'scenes' ? (
+                <SceneTreePanel
+                  campaignId={campaignId}
+                  scenes={scenes}
+                  activeSceneId={activeSceneId}
+                  selectedSceneId={displayScene?.id ?? null}
+                  isGm={isGm}
+                  onSelectScene={(scene) => openScene(scene.id)}
+                  onActivateScene={(sceneId) => socket.activateScene(sceneId, true, true)}
+                  onDeleteScene={(sceneId) => {
+                    void scenesApi.delete(campaignId, sceneId).catch(() => undefined);
+                  }}
+                  onOpenVisibility={(scene) =>
+                    setVisibility({
+                      targetType: 'scene',
+                      targetId: scene.id,
+                      targetLabel: scene.name,
+                    })
+                  }
+                  onCreateScene={(input: CreateSceneInput) =>
+                    scenesApi.create(campaignId, {
+                      grid: DEFAULT_GRID,
+                      ...input,
+                    })
+                  }
+                  openFormSignal={openSceneFormSignal}
+                  onUploadBackground={handleUploadSceneBackground}
+                />
+              ) : null}
+              {rightTab === 'turns' ? (
+                <TurnTrackerPanel
+                  tracker={tracker}
+                  entities={entities}
+                  isGm={isGm}
+                  onChange={(next) => {
+                    if (isGm) socket.updateTurnTracker(next);
+                  }}
+                />
+              ) : null}
+              {rightTab === 'ai' ? (
                 <AiAssistantPanel
                   campaignId={campaignId}
                   templates={templates}
@@ -1581,28 +1673,87 @@ export function CampaignWorkspace({
                   onOpenSettings={() => setAiSettingsOpen(true)}
                   onEntityCreated={handleAiEntityCreated}
                 />
-              )}
+              ) : null}
             </div>
           </aside>
         ) : (
-          <div className="flex min-h-0 w-9 shrink-0 flex-col items-center gap-2 border-l border-line bg-canvas py-2">
-            <button
-              type="button"
-              className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
-              title="Expand right sidebar"
-              aria-label="Expand right sidebar"
-              onClick={() => setRightSidebarOpen(true)}
-            >
-              <PanelRightOpen size={13} aria-hidden="true" />
-            </button>
-            <span
-              className="font-mono text-[9px] tracking-[0.16em] text-ink-faint uppercase"
-              style={{ writingMode: 'vertical-rl' }}
-            >
-              Roster
-            </span>
-          </div>
+          <button
+            type="button"
+            aria-label="Expand inspector drawer"
+            title="Expand inspector drawer"
+            className="glass-surface absolute top-[84px] right-5 z-30 flex items-center gap-2 rounded-full px-3.5 py-2 text-[11px] font-semibold text-ink-dim transition-colors hover:text-ink"
+            onClick={() => setRightDrawerOpen(true)}
+          >
+            <PanelRightOpen size={14} aria-hidden="true" />
+            Inspector
+          </button>
         )}
+
+        {/* -- Bottom-left dice pill --------------------------------------------- */}
+        <div className="absolute bottom-5 left-5 z-30">
+          <DiceRollerPopover placement="bottom-left" />
+        </div>
+
+        {/* -- Bottom-center visual scene filmstrip ----------------------------- */}
+        {filmstripScenes.length > 0 || isGm ? (
+          <nav
+            data-testid="scene-filmstrip"
+            aria-label="Scene filmstrip"
+            className="glass-surface absolute bottom-5 left-1/2 z-30 flex max-w-[calc(100vw-520px)] -translate-x-1/2 items-center gap-1.5 overflow-x-auto rounded-2xl p-1.5"
+          >
+            {filmstripScenes.map((scene) => {
+              const live = scene.id === activeSceneId;
+              const viewed = scene.id === (displayScene?.id ?? null);
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  aria-label={scene.name}
+                  aria-current={viewed ? 'true' : undefined}
+                  title={`Open scene ${scene.name} (${scene.mapType})`}
+                  className={`flex h-[34px] shrink-0 items-center gap-1.5 rounded-xl border px-1.5 transition-colors ${
+                    viewed
+                      ? 'border-player/50 bg-player-soft text-ink'
+                      : 'border-white/10 bg-white/[0.045] text-ink-dim hover:bg-white/[0.08] hover:text-ink'
+                  }`}
+                  onClick={() => openScene(scene.id)}
+                >
+                  <img
+                    src={
+                      scene.backgroundAssetId
+                        ? assetsApi.url(scene.backgroundAssetId)
+                        : '/art/empty-map.jpg'
+                    }
+                    alt=""
+                    width={38}
+                    height={26}
+                    draggable={false}
+                    className="h-[26px] w-[38px] shrink-0 rounded-[7px] border border-white/10 object-cover"
+                  />
+                  <span className="max-w-[110px] truncate text-[11px] font-medium">
+                    {scene.name}
+                  </span>
+                  {live ? (
+                    <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-[8px] font-bold tracking-[0.12em] text-success uppercase">
+                      Live
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+            {isGm ? (
+              <button
+                type="button"
+                aria-label="Quick create scene"
+                title="Create new scene"
+                className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-xl border border-gm/40 bg-gm-soft text-gm transition-colors hover:bg-gm/25"
+                onClick={handleQuickCreateScene}
+              >
+                <Plus size={14} aria-hidden="true" />
+              </button>
+            ) : null}
+          </nav>
+        ) : null}
       </div>
 
       {/* -- Modals ---------------------------------------------------------- */}

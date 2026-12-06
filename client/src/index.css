@@ -5,13 +5,13 @@
  * Dense, high-contrast, zero SaaS gradients.
  * ------------------------------------------------------------------------ */
 @theme {
-  --color-canvas: #0b0d11;
-  --color-surface: #12161d;
-  --color-panel: #1a2029;
-  --color-panel-raised: #202836;
-  --color-line: #262f3d;
-  --color-line-strong: #334052;
-  --color-ink: #e6edf6;
+  --color-canvas: #07090d;
+  --color-surface: #0f131c;
+  --color-panel: #141925;
+  --color-panel-raised: #1b2232;
+  --color-line: rgba(255, 255, 255, 0.1);
+  --color-line-strong: rgba(255, 255, 255, 0.18);
+  --color-ink: #eef2f7;
   --color-ink-dim: #9aa7b8;
   --color-ink-faint: #67758a;
   --color-gm: #f59e0b;
@@ -117,53 +117,146 @@ button:disabled {
 }
 
 @layer components {
+  /* ------------------------------------------------------------------------
+   * Option A — Floating Glass Canvas primitives
+   * ---------------------------------------------------------------------- */
+  .glass-surface {
+    background: rgba(15, 19, 28, 0.78);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow:
+      0 18px 42px rgba(0, 0, 0, 0.48),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+
+  .glass-surface-strong {
+    background: rgba(15, 19, 28, 0.9);
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      0 22px 48px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  }
+
+  .glass-card {
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px;
+  }
+
+  .glass-pill {
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .glass-chip {
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .glass-seg {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .glass-seg-tab {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    color: var(--color-ink-dim);
+    font-size: 12px;
+    font-weight: 600;
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .glass-seg-tab:hover {
+    color: var(--color-ink);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .glass-seg-tab[aria-selected="true"],
+  .glass-seg-tab[data-active="true"] {
+    color: var(--color-ink);
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  /* ------------------------------------------------------------------------
+   * Legacy tactical primitives, refreshed to Option A glass so existing
+   * modals and views inherit the redesign automatically.
+   * ---------------------------------------------------------------------- */
   .tactical-panel {
-    background: var(--color-panel);
-    border: 1px solid var(--color-line);
-    border-radius: 2px;
+    background: rgba(15, 19, 28, 0.88);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    box-shadow:
+      0 18px 42px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 
   .tactical-panel-raised {
-    background: var(--color-panel-raised);
-    border: 1px solid var(--color-line);
-    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
 
   .tactical-label {
     color: var(--color-ink-faint);
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
+    letter-spacing: 0.02em;
   }
 
   .tactical-input {
     width: 100%;
-    min-height: 32px;
-    padding: 6px 9px;
+    min-height: 38px;
+    padding: 8px 12px;
     color: var(--color-ink);
-    background: var(--color-surface);
-    border: 1px solid var(--color-line);
-    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    font-family: var(--font-sans);
     font-size: 13px;
     transition:
-      border-color 120ms linear,
-      box-shadow 120ms linear;
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      background-color 140ms ease;
   }
 
   .tactical-input::placeholder {
-    color: #56637a;
+    color: var(--color-ink-faint);
   }
 
   .tactical-input:hover {
     border-color: var(--color-line-strong);
+    background: rgba(255, 255, 255, 0.065);
   }
 
   .tactical-input:focus {
     outline: none;
-    border-color: var(--color-player);
-    box-shadow: 0 0 0 1px var(--color-player);
+    border-color: rgba(56, 189, 248, 0.65);
+    box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
   }
 
   .tactical-btn {
@@ -171,29 +264,30 @@ button:disabled {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    min-height: 30px;
-    padding: 5px 10px;
+    min-height: 34px;
+    padding: 7px 14px;
     color: var(--color-ink);
-    background: var(--color-panel-raised);
-    border: 1px solid var(--color-line-strong);
-    border-radius: 2px;
-    font-family: var(--font-mono);
-    font-size: 11px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    letter-spacing: 0;
+    text-transform: none;
     transition:
-      background-color 120ms linear,
-      border-color 120ms linear;
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease;
   }
 
   .tactical-btn:hover:not(:disabled) {
-    background: #293344;
-    border-color: #46566d;
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.18);
   }
 
   .tactical-btn:active:not(:disabled) {
-    background: #161c26;
+    background: rgba(255, 255, 255, 0.045);
   }
 
   .tactical-btn:disabled {
@@ -204,7 +298,8 @@ button:disabled {
   .tactical-btn-gm {
     color: #1a1204;
     background: var(--color-gm);
-    border-color: #d18a08;
+    border-color: rgba(245, 158, 11, 0.9);
+    box-shadow: 0 10px 24px rgba(245, 158, 11, 0.22);
   }
 
   .tactical-btn-gm:hover:not(:disabled) {
@@ -215,7 +310,8 @@ button:disabled {
   .tactical-btn-player {
     color: #04141d;
     background: var(--color-player);
-    border-color: #0ea5e9;
+    border-color: rgba(56, 189, 248, 0.9);
+    box-shadow: 0 10px 24px rgba(56, 189, 248, 0.22);
   }
 
   .tactical-btn-player:hover:not(:disabled) {
@@ -230,8 +326,8 @@ button:disabled {
   }
 
   .tactical-btn-ghost:hover:not(:disabled) {
-    background: var(--color-panel);
-    border-color: var(--color-line);
+    background: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.08);
     color: var(--color-ink);
   }
 
@@ -239,13 +335,14 @@ button:disabled {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 6px;
-    border: 1px solid currentColor;
-    border-radius: 2px;
-    font-family: var(--font-mono);
+    padding: 2px 9px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.05);
+    font-family: var(--font-sans);
     font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.08em;
+    font-weight: 600;
+    letter-spacing: 0.02em;
     line-height: 1.5;
     text-transform: uppercase;
   }

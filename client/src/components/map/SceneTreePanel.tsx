@@ -1,18 +1,27 @@
 /**
- * Hierarchical scene tree (spec Section 4 scene routes).
+ * Hierarchical scene tree (spec Section 4 scene routes), restyled as Option A
+ * rounded glass cards for the floating drawer.
  *
  * Renders parent/child nesting with world/battle/theater badges, a live dot
- * on the active scene, and per-scene GM actions: push live, set visibility
- * and a two-step delete. The inline create form supports an optional
- * background image upload through `assetsApi.upload`.
+ * on the active scene, and per-scene GM actions: push live, set visibility,
+ * upload a background image and a two-step delete. The inline create form
+ * supports an optional background image upload through `assetsApi.upload`.
  */
 
-import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import {
   Drama,
   Eye,
   FolderTree,
   Globe,
+  ImagePlus,
   Layers,
   Loader2,
   MapPin,
@@ -46,6 +55,13 @@ export interface SceneTreePanelProps {
   onOpenVisibility?(scene: SceneSummaryDTO): void;
   /** Defaults to `scenesApi.create` when omitted. */
   onCreateScene?(input: CreateSceneInput): Promise<unknown> | void;
+  /** Bump (to a value > 0) to open the inline `New Scene` form from outside. */
+  openFormSignal?: number;
+  /**
+   * GM row-level background upload handler. When omitted, the trigger falls
+   * back to `assetsApi.upload` + `scenesApi.update` on its own.
+   */
+  onUploadBackground?(sceneId: string, file: File): Promise<unknown> | void;
 }
 
 interface SceneRow {
@@ -115,7 +131,7 @@ function SceneMapTypeBadge({ mapType }: { mapType: MapType }) {
     <span
       data-testid={`scene-maptype-${mapType}`}
       title={label}
-      className={`absolute bottom-0 right-0 flex h-3.5 w-3.5 items-center justify-center border border-line bg-canvas/90 ${mapTypeBadgeClass(mapType)}`}
+      className={`absolute bottom-0 right-0 flex h-3.5 w-3.5 items-center justify-center rounded-tl-lg border border-white/10 bg-canvas/90 ${mapTypeBadgeClass(mapType)}`}
     >
       {mapType === 'world' ? (
         <Globe size={9} strokeWidth={2.25} aria-hidden="true" />
@@ -153,6 +169,8 @@ export function SceneTreePanel({
   onDeleteScene,
   onOpenVisibility,
   onCreateScene,
+  openFormSignal,
+  onUploadBackground,
 }: SceneTreePanelProps) {
   const rows = useMemo(() => buildSceneRows(scenes), [scenes]);
 
@@ -167,6 +185,14 @@ export function SceneTreePanel({
   const [formError, setFormError] = useState<string | null>(null);
   const [armedDeleteId, setArmedDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // External open signal (e.g. the drawer filmstrip `+` pill): bump > 0 opens
+  // the inline create form without toggling it shut.
+  useEffect(() => {
+    if (typeof openFormSignal === 'number' && openFormSignal > 0) {
+      setFormOpen(true);
+    }
+  }, [openFormSignal]);
 
   function activateScene(sceneId: string) {
     if (onActivateScene) {
@@ -187,6 +213,32 @@ export function SceneTreePanel({
       return;
     }
     void scenesApi.delete(campaignId, sceneId).catch(() => undefined);
+  }
+
+  /**
+   * GM row-level background upload. Prefers the host-provided callback and
+   * degrades to a direct assets+scenes round-trip when it is not supplied.
+   */
+  async function handleRowBackgroundUpload(
+    scene: SceneSummaryDTO,
+    event: ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = event.target.files?.[0] ?? null;
+    event.target.value = '';
+    if (!file) return;
+
+    try {
+      if (onUploadBackground) {
+        await onUploadBackground(scene.id, file);
+        return;
+      }
+      const { asset } = await assetsApi.upload(campaignId, file);
+      await scenesApi.update(campaignId, scene.id, {
+        backgroundAssetId: asset.id,
+      });
+    } catch {
+      // Graceful no-op: the workspace refresh surfaces the real state.
+    }
   }
 
   function handleBackgroundFile(event: ChangeEvent<HTMLInputElement>) {
@@ -242,10 +294,10 @@ export function SceneTreePanel({
 
   return (
     <section
-      className="tactical-panel flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col bg-transparent"
       aria-labelledby="scene-tree-heading"
     >
-      <div className="flex items-center justify-between border-b border-line px-2.5 py-2">
+      <div className="flex items-center justify-between border-b border-white/10 px-2.5 py-2">
         <h2
           id="scene-tree-heading"
           className="flex items-center gap-1.5 text-sm font-semibold"
@@ -256,7 +308,7 @@ export function SceneTreePanel({
         {isGm ? (
           <button
             type="button"
-            className="tactical-btn tactical-btn-gm min-h-0 px-2 py-1"
+            className="tactical-btn tactical-btn-gm min-h-0 rounded-full px-2.5 py-1"
             onClick={() => setFormOpen((open) => !open)}
           >
             {formOpen ? (
@@ -271,14 +323,14 @@ export function SceneTreePanel({
 
       {isGm && formOpen ? (
         <form
-          className="grid gap-2 border-b border-line bg-surface/60 p-2.5"
+          className="grid gap-2 border-b border-white/10 bg-white/[0.02] p-2.5"
           onSubmit={(event) => void handleCreate(event)}
         >
           <label className="block text-[10px] text-ink-dim">
             Scene name
             <input
               aria-label="Scene name"
-              className="tactical-input mt-1 min-h-0 py-1"
+              className="tactical-input mt-1 min-h-0 rounded-xl py-1"
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="Ambush at the Old Ford"
@@ -291,7 +343,7 @@ export function SceneTreePanel({
               Parent scene
               <select
                 aria-label="Parent scene"
-                className="tactical-input mt-1 min-h-0 py-1"
+                className="tactical-input mt-1 min-h-0 rounded-xl py-1"
                 value={parentSceneId}
                 onChange={(event) => setParentSceneId(event.target.value)}
               >
@@ -307,7 +359,7 @@ export function SceneTreePanel({
               Map type
               <select
                 aria-label="Map type"
-                className="tactical-input mt-1 min-h-0 py-1"
+                className="tactical-input mt-1 min-h-0 rounded-xl py-1"
                 value={mapType}
                 onChange={(event) => setMapType(event.target.value as MapType)}
               >
@@ -325,7 +377,7 @@ export function SceneTreePanel({
                 aria-label="Scene width"
                 min={200}
                 max={8192}
-                className="tactical-input mt-1 min-h-0 py-1"
+                className="tactical-input mt-1 min-h-0 rounded-xl py-1"
                 value={width}
                 onChange={(event) => setWidth(Number(event.target.value))}
               />
@@ -337,13 +389,13 @@ export function SceneTreePanel({
                 aria-label="Scene height"
                 min={200}
                 max={8192}
-                className="tactical-input mt-1 min-h-0 py-1"
+                className="tactical-input mt-1 min-h-0 rounded-xl py-1"
                 value={height}
                 onChange={(event) => setHeight(Number(event.target.value))}
               />
             </label>
           </div>
-          <label className="tactical-btn cursor-pointer justify-self-start">
+          <label className="tactical-btn cursor-pointer justify-self-start rounded-full">
             <Upload size={12} aria-hidden="true" />
             {backgroundFile ? backgroundFile.name : 'Background image…'}
             <input
@@ -361,7 +413,7 @@ export function SceneTreePanel({
           ) : null}
           <button
             type="submit"
-            className="tactical-btn tactical-btn-gm justify-self-end"
+            className="tactical-btn tactical-btn-gm justify-self-end rounded-full"
             disabled={busy}
           >
             {busy ? (
@@ -374,11 +426,11 @@ export function SceneTreePanel({
         </form>
       ) : null}
 
-      <ul className="min-h-0 flex-1 overflow-y-auto py-1">
+      <ul className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-1.5 py-2">
         {rows.length === 0 ? (
-          <li className="px-3 py-6">
+          <li className="rounded-xl px-3 py-6">
             <div className="flex flex-col items-center gap-2.5 text-center">
-              <span className="relative block h-[72px] w-[116px] overflow-hidden border border-line bg-canvas">
+              <span className="relative block h-[72px] w-[116px] overflow-hidden rounded-xl border border-white/10 bg-canvas">
                 <img
                   src="/art/empty-map.jpg"
                   alt=""
@@ -386,7 +438,7 @@ export function SceneTreePanel({
                   className="h-full w-full select-none object-cover opacity-70"
                 />
               </span>
-              <span className="font-mono text-[11px] tracking-[0.14em] text-ink-faint uppercase">
+              <span className="text-[11px] font-semibold tracking-[0.14em] text-ink-faint uppercase">
                 No scenes yet.
               </span>
               <p className="max-w-[220px] text-[10px] leading-relaxed text-ink-faint">
@@ -408,13 +460,13 @@ export function SceneTreePanel({
                 key={scene.id}
                 data-depth={depth}
                 data-scene-id={scene.id}
-                className={`flex items-center gap-1 border-b border-line/50 border-l-2 px-1.5 py-1 last:border-b-0 ${
+                className={`flex items-center gap-1 rounded-xl border border-white/10 border-l-2 px-1.5 py-1.5 transition-colors ${
                   live
                     ? 'border-l-success'
                     : selected
                       ? 'border-l-gm'
                       : 'border-l-transparent'
-                } ${selected ? 'bg-panel-raised' : 'hover:bg-panel-raised/50'}`}
+                } ${selected ? 'bg-white/[0.08]' : 'bg-white/[0.045] hover:bg-white/[0.08]'}`}
               >
                 <button
                   type="button"
@@ -425,13 +477,13 @@ export function SceneTreePanel({
                 >
                   {live ? (
                     <span
-                      className="h-1.5 w-1.5 shrink-0 animate-pulse bg-success"
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-success"
                       aria-label="Live"
                     />
                   ) : (
-                    <span className="h-1.5 w-1.5 shrink-0 bg-ink-faint/60" />
+                    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink-faint/60" />
                   )}
-                  <span className="relative h-8 w-[52px] shrink-0 overflow-hidden border border-line bg-canvas">
+                  <span className="relative h-8 w-[52px] shrink-0 overflow-hidden rounded-lg border border-white/10 bg-canvas">
                     <img
                       src={sceneThumbnailSrc(scene)}
                       alt=""
@@ -444,29 +496,29 @@ export function SceneTreePanel({
                     {scene.name}
                   </span>
                   {live ? (
-                    <span className="tactical-badge shrink-0 text-success">
+                    <span className="tactical-badge shrink-0 rounded-full text-success">
                       LIVE
                     </span>
                   ) : null}
                   {selected && !live ? (
-                    <span className="tactical-badge shrink-0 text-gm">
+                    <span className="tactical-badge shrink-0 rounded-full text-gm">
                       STAGED
                     </span>
                   ) : null}
                   <span
-                    className={`tactical-badge shrink-0 ${mapTypeBadgeClass(scene.mapType)}`}
+                    className={`tactical-badge shrink-0 rounded-full ${mapTypeBadgeClass(scene.mapType)}`}
                   >
                     {scene.mapType.toUpperCase()}
                   </span>
                   <span
-                    className={`tactical-badge hidden shrink-0 sm:inline-flex ${visibility.className}`}
+                    className={`tactical-badge hidden shrink-0 rounded-full sm:inline-flex ${visibility.className}`}
                     title={`Access: ${scene.visibilityMode}`}
                   >
                     {visibility.label}
                   </span>
                   {scene.visibleOnDisplay ? (
                     <span
-                      className="tactical-badge shrink-0 text-success"
+                      className="tactical-badge shrink-0 rounded-full text-success"
                       title="Visible on table display"
                     >
                       TV
@@ -476,9 +528,24 @@ export function SceneTreePanel({
 
                 {isGm ? (
                   <span className="flex shrink-0 items-center gap-0.5">
+                    <label
+                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-ink-faint transition-colors hover:bg-white/[0.08] hover:text-ink"
+                      title="Upload map image"
+                    >
+                      <ImagePlus size={11} aria-hidden="true" />
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="sr-only"
+                        aria-label={`Upload map image for ${scene.name}`}
+                        onChange={(event) =>
+                          void handleRowBackgroundUpload(scene, event)
+                        }
+                      />
+                    </label>
                     <button
                       type="button"
-                      className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                      className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5"
                       title="Push scene live"
                       onClick={() => activateScene(scene.id)}
                     >
@@ -488,7 +555,7 @@ export function SceneTreePanel({
                     {onOpenVisibility ? (
                       <button
                         type="button"
-                        className="tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5"
+                        className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5"
                         title={`Visibility: ${scene.name}`}
                         onClick={() => onOpenVisibility(scene)}
                       >
@@ -500,7 +567,7 @@ export function SceneTreePanel({
                     ) : null}
                     <button
                       type="button"
-                      className={`tactical-btn tactical-btn-ghost min-h-0 px-1 py-0.5 ${
+                      className={`tactical-btn tactical-btn-ghost min-h-0 rounded-full px-1 py-0.5 ${
                         armed ? 'text-danger' : ''
                       }`}
                       title={armed ? 'Confirm delete scene' : 'Delete scene'}
@@ -519,7 +586,7 @@ export function SceneTreePanel({
         )}
       </ul>
 
-      <footer className="flex items-center justify-between border-t border-line px-2.5 py-1.5 font-mono text-[9px] tracking-wide text-ink-faint uppercase">
+      <footer className="flex items-center justify-between border-t border-white/10 px-2.5 py-1.5 font-mono text-[9px] tracking-wide text-ink-faint uppercase">
         <span className="flex items-center gap-1">
           <MapPin size={10} aria-hidden="true" />
           {rows.length} scene{rows.length === 1 ? '' : 's'}

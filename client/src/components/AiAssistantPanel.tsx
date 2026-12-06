@@ -1,5 +1,6 @@
 /**
- * AI Co-GM side panel (spec Section 2.4).
+ * AI Co-GM side panel (spec Section 2.4), restyled as an Option A glass
+ * sub-panel for the floating drawer.
  *
  * The assistant is strictly BYOK: without a saved provider configuration the
  * panel renders a setup card instead of a chat. Assistant replies may contain a
@@ -328,14 +329,14 @@ export function AiAssistantPanel({
   }
 
   return (
-    <section className="tactical-panel flex h-full min-h-0 flex-col">
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-2.5 py-2">
+    <section className="flex h-full min-h-0 flex-col bg-transparent">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-2.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles size={13} className="shrink-0 text-gm" aria-hidden="true" />
           <span className="tactical-label text-gm/80">AI Co-GM</span>
           {configured ? (
             <span
-              className="tactical-badge max-w-[220px] truncate text-player"
+              className="tactical-badge max-w-[220px] truncate rounded-full text-player"
               title={`${providerName} — ${model}`}
             >
               <span className="truncate">{providerName}</span>
@@ -347,7 +348,7 @@ export function AiAssistantPanel({
         {configured ? (
           <button
             type="button"
-            className="tactical-btn tactical-btn-ghost min-h-0 px-2 py-1"
+            className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-2.5 py-1"
             onClick={onOpenSettings}
           >
             <Settings size={12} aria-hidden="true" />
@@ -363,8 +364,8 @@ export function AiAssistantPanel({
         </div>
       ) : !configured ? (
         <div className="flex flex-1 items-center justify-center p-3">
-          <div className="tactical-panel-raised w-full max-w-sm p-4 text-center">
-            <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center border border-gm/40 bg-gm-soft text-gm">
+          <div className="w-full max-w-sm rounded-[14px] border border-white/10 bg-white/[0.045] p-4 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+            <div className="mx-auto mb-2 flex h-9 w-9 items-center justify-center rounded-full border border-gm/40 bg-gm/10 text-gm">
               <Bot size={18} aria-hidden="true" />
             </div>
             <h3 className="text-sm font-semibold tracking-tight">
@@ -385,7 +386,7 @@ export function AiAssistantPanel({
             ) : null}
             <button
               type="button"
-              className="tactical-btn tactical-btn-gm mt-3"
+              className="tactical-btn tactical-btn-gm mt-3 rounded-full"
               onClick={onOpenSettings}
             >
               <Settings size={12} aria-hidden="true" />
@@ -395,11 +396,11 @@ export function AiAssistantPanel({
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-line/70 px-2.5 py-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-white/10 px-2.5 py-1.5">
             <label className="flex items-center gap-1.5 text-[10px] text-ink-dim">
               <input
                 type="checkbox"
-                className="h-3.5 w-3.5 accent-sky-400"
+                className="h-3.5 w-3.5 rounded accent-sky-400"
                 aria-label="Campaign Context"
                 checked={includeContext}
                 onChange={(event) => setIncludeContext(event.target.checked)}
@@ -408,7 +409,7 @@ export function AiAssistantPanel({
             </label>
             <button
               type="button"
-              className="tactical-btn tactical-btn-ghost min-h-0 px-1.5 py-1"
+              className="tactical-btn tactical-btn-ghost min-h-0 rounded-full px-2 py-1"
               aria-label="Clear chat"
               title="Clear chat"
               disabled={messages.length === 0}
@@ -419,12 +420,12 @@ export function AiAssistantPanel({
             </button>
           </div>
 
-          <div className="flex flex-wrap gap-1 border-b border-line/70 px-2.5 py-1.5">
+          <div className="flex flex-wrap gap-1 border-b border-white/10 px-2.5 py-1.5">
             {AI_QUICK_PROMPTS.map((quickPrompt) => (
               <button
                 key={quickPrompt}
                 type="button"
-                className="border border-line bg-surface px-1.5 py-0.5 text-[10px] text-ink-dim transition-colors hover:border-line-strong hover:text-ink disabled:opacity-50"
+                className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] text-ink-dim transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-ink disabled:opacity-50"
                 disabled={sending}
                 onClick={() => void send(quickPrompt)}
               >
@@ -440,7 +441,7 @@ export function AiAssistantPanel({
             className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2.5 py-2"
           >
             {messages.length === 0 ? (
-              <p className="border border-dashed border-line px-2.5 py-3 text-center text-[11px] text-ink-faint">
+              <p className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-2.5 py-3 text-center text-[11px] text-ink-faint">
                 Ask the Co-GM for a scene beat, NPC, location or homebrew item.
               </p>
             ) : null}
@@ -457,8 +458,8 @@ export function AiAssistantPanel({
                   key={`${message.role}-${index}`}
                   className={
                     message.role === 'user'
-                      ? 'ml-4 border border-player/30 bg-player-soft px-2 py-1.5'
-                      : 'mr-2 border border-line bg-surface px-2 py-1.5'
+                      ? 'ml-4 rounded-[14px] rounded-tl-sm border border-player/25 bg-player/10 px-2.5 py-1.5'
+                      : 'mr-2 rounded-[14px] rounded-tr-sm border border-white/10 bg-white/[0.045] px-2.5 py-1.5'
                   }
                 >
                   <div className="tactical-label mb-1 text-[9px]">
@@ -471,7 +472,7 @@ export function AiAssistantPanel({
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        className="tactical-btn tactical-btn-gm min-h-0 px-2 py-0.5"
+                        className="tactical-btn tactical-btn-gm min-h-0 rounded-full px-2.5 py-0.5"
                         disabled={creating !== null || isCreated}
                         onClick={() => void createEntity(index, suggestion)}
                       >
@@ -508,7 +509,7 @@ export function AiAssistantPanel({
             {error ? (
               <div
                 role="alert"
-                className="flex items-start gap-1.5 border border-danger/40 bg-danger-soft px-2 py-1.5 text-[11px] text-danger"
+                className="flex items-start gap-1.5 rounded-[14px] border border-danger/40 bg-danger/10 px-2.5 py-1.5 text-[11px] text-danger"
               >
                 <AlertTriangle
                   size={12}
@@ -520,11 +521,11 @@ export function AiAssistantPanel({
             ) : null}
           </div>
 
-          <div className="border-t border-line p-2">
+          <div className="border-t border-white/10 p-2">
             <div className="flex items-end gap-1.5">
               <textarea
                 aria-label="AI prompt"
-                className="tactical-input min-h-[54px] flex-1 resize-y text-[12px]"
+                className="min-h-[54px] w-full flex-1 resize-y rounded-xl border border-white/10 bg-white/[0.05] px-3 py-2 text-[12px] text-ink transition-colors placeholder:text-ink-faint hover:border-white/20 focus:border-gm/60 focus:outline-none focus:ring-2 focus:ring-gm/20"
                 value={prompt}
                 rows={2}
                 placeholder="Ask the AI Co-GM… (Enter to send, Shift+Enter for a new line)"
@@ -533,7 +534,7 @@ export function AiAssistantPanel({
               />
               <button
                 type="button"
-                className="tactical-btn tactical-btn-gm min-h-[54px] px-2"
+                className="tactical-btn tactical-btn-gm min-h-[54px] rounded-full px-3"
                 aria-label="Send prompt"
                 disabled={sending || !prompt.trim()}
                 onClick={() => void send()}
